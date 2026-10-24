@@ -1,4 +1,4 @@
-// Tests for multi-agent conflict detection (Phase 4)
+// Tests for multi-agent conflict detection 
 import { describe, it, expect } from "vitest";
 import {
   detectConflicts,

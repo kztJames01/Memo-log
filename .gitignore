@@ -9,3 +9,4 @@ coverage/
 MEMO_LOG.md
 MEMO_LOG.json
 .ai-memory/
+.opencode/*
