@@ -16,7 +16,13 @@
     "dist/**/*.d.ts.map",
     "LICENSE",
     "CHANGELOG.md",
-    "README.md"
+    "README.md",
+    "ADVANCED.md",
+    "RELEASE.md",
+    "docs/**/*.md",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/src/**/*.rs"
   ],
   "scripts": {
     "build": "tsup",
@@ -25,10 +31,14 @@
     "lint": "eslint .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "rust:build": "cargo build --release --manifest-path rust/Cargo.toml",
+    "rust:test": "cargo test --manifest-path rust/Cargo.toml",
+    "benchmark:rust": "tsx scripts/benchmark-rust.ts",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build",
     "ext:build": "cd packages/vscode-extension && npm install && npm run build",
-    "ext:package": "cd packages/vscode-extension && npm install && npm run build && npx vsce package"
+    "ext:package": "cd packages/vscode-extension && npm install && npm run build && npx vsce package",
+    "release:check": "tsx scripts/release-check.ts"
   },
   "keywords": [
     "cli",

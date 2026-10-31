@@ -41,7 +41,10 @@ jobs:
       
       - name: Build
         run: npm run build
-      
+
+      - name: Run release checks
+        run: npm run release:check
+
       - name: Run npm audit
         run: npm audit --audit-level=moderate
 
