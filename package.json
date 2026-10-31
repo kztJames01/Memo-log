@@ -36,8 +36,6 @@
     "benchmark:rust": "tsx scripts/benchmark-rust.ts",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build",
-    "ext:build": "cd packages/vscode-extension && npm install && npm run build",
-    "ext:package": "cd packages/vscode-extension && npm install && npm run build && npx vsce package",
     "release:check": "tsx scripts/release-check.ts"
   },
   "keywords": [
