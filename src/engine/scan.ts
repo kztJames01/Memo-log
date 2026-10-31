@@ -30,8 +30,22 @@ import {
   appendHistoryEvent,
   renderChangeHistory,
   loadHistory,
+  type BreakingChange,
   type DiffResult,
 } from "./diff.js";
+import {
+  evaluateDocsCoverage,
+  type DocsCheckResult,
+} from "./docsCheck.js";
+import {
+  writeDependencyGraph,
+  type DependencyGraphWriteResult,
+} from "./moduleResolution.js";
+import {
+  writeBreakingChangeScaffolds,
+  type ScaffoldWriteResult,
+} from "./scaffolds.js";
+import { detectBreakingChangesWithRust } from "./rustCore.js";
 import type { SignificanceOptions } from "./significance.js";
 import { CommitGrouper } from "./commit-grouper.js";
 import type { GitChange } from "./git.js";
@@ -55,6 +69,10 @@ export interface ScanExecutionOptions {
   quiet?: boolean | undefined;
   filter?: string | undefined;
   trackTypes?: boolean | undefined;
+  scaffoldDocs?: boolean | undefined;
+  mermaid?: boolean | undefined;
+  mermaidDepth?: number | undefined;
+  checkDocs?: boolean | undefined;
 }
 
 export interface RunScanCommandInput extends ScanExecutionOptions {
@@ -68,9 +86,15 @@ export interface RunScanCommandResult {
   totalFiles: number;
   diffSummary?: string | undefined;
   snapshot: MemorySnapshot;
+  diffResult: DiffResult;
+  extracts: AstExtract[];
+  breakingChanges: BreakingChange[];
+  docsCheck?: DocsCheckResult | undefined;
+  dependencyGraph?: DependencyGraphWriteResult | undefined;
+  scaffolds?: ScaffoldWriteResult | undefined;
 }
 
-interface StructuralScanDetails {
+export interface StructuralScanDetails {
   extracts: AstExtract[];
   warnings: string[];
   manifest: ScanManifest;
@@ -131,6 +155,20 @@ export async function runScanCommand(
   const validatedSnapshot = validateOutput(snapshot, rootDir);
 
   const diffResult = diffStates(scanDetails.extracts, previousState);
+  // Capture breaking changes before the fresh state overwrites the baseline.
+  // The Rust core is used when available; it consumes the same persisted state
+  // and falls back to the TypeScript implementation otherwise.
+  const breakingChanges = detectBreakingChangesWithRust(
+    previousState,
+    scanDetails.extracts,
+    { mode: config.rustCore, cwd: rootDir },
+  );
+  const docsCheck = input.checkDocs === true
+    ? evaluateDocsCoverage(diffResult, scanDetails.extracts, {
+        criticalPaths: config.docs.criticalPaths,
+        requireDocComments: config.docs.requireDocComments,
+      })
+    : undefined;
 
   const staleRefViolations = validateNoStaleReferences(validatedSnapshot, diffResult);
   for (const violation of staleRefViolations) {
@@ -178,6 +216,19 @@ export async function runScanCommand(
     markdownPath = explicitOut?.markdown ?? defaultMarkdownPath;
     await writeFileAtomic(markdownPath, `${markdownWithCommitSuggestions}\n`);
   }
+
+  let dependencyGraph: DependencyGraphWriteResult | undefined;
+  if (input.mermaid === true) {
+    dependencyGraph = writeDependencyGraph(rootDir, scanDetails.extracts, {
+      ...(input.mermaidDepth !== undefined ? { maxDepth: input.mermaidDepth } : {}),
+    });
+  }
+
+  let scaffolds: ScaffoldWriteResult | undefined;
+  if (input.scaffoldDocs === true && breakingChanges.length > 0) {
+    scaffolds = writeBreakingChangeScaffolds(rootDir, breakingChanges);
+  }
+
   // persist fresh state after outputs are written successfully.
   const currentState = buildCurrentState(scanDetails.extracts);
   writeStateAtomic(currentState, rootDir);
@@ -201,6 +252,12 @@ export async function runScanCommand(
     totalFiles: scanDetails.manifest.files.length,
     diffSummary: previousState !== null ? getDiffSummary(diffResult) : undefined,
     snapshot: validatedSnapshot,
+    diffResult,
+    extracts: scanDetails.extracts,
+    breakingChanges,
+    ...(docsCheck !== undefined ? { docsCheck } : {}),
+    ...(dependencyGraph !== undefined ? { dependencyGraph } : {}),
+    ...(scaffolds !== undefined ? { scaffolds } : {}),
   };
 }
 // public scan helper used by cli and tests.
@@ -217,6 +274,18 @@ export async function runStructuralScan(
   }
   return details.extracts;
 }
+/**
+ * Run the structural scan without writing MEMO_LOG outputs. Used by session
+ * tickets, changelog scaffolds, and other commands that need fresh extracts.
+ */
+export async function collectStructuralScan(
+  targetDir: string,
+  options: StructuralScanOptions = {},
+  sigOptions?: SignificanceOptions,
+): Promise<StructuralScanDetails> {
+  return runStructuralScanWithDetails(targetDir, options, sigOptions);
+}
+
 // internal scanner that returns extracts plus manifest-level details.
 async function runStructuralScanWithDetails(
   targetDir: string,

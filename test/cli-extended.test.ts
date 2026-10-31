@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { runCli } from "../src/cli/runCli.js";
+import { ExportContextSchema } from "../src/cli/exportContext.js";
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -114,6 +115,72 @@ describe("cli phase 4 integration", () => {
     expect(raw).toContain("clip");
     expect(raw).not.toContain("staleFn");
     expect(raw).not.toContain("stale.ts");
+  });
+
+  it("scan --export-context ranks entries, honors --max-tokens, and writes markdown", async () => {
+    const root = await makeTempDir("memolog-cli-export-ranked-");
+    await runCli(["init", root]);
+    await fs.mkdir(path.join(root, "src", "auth"), { recursive: true });
+    await fs.mkdir(path.join(root, "src", "utils"), { recursive: true });
+    await fs.writeFile(
+      path.join(root, "src", "auth", "login.ts"),
+      "export function loginUser(name: string) { return name; }\n",
+      "utf8",
+    );
+    for (let i = 0; i < 20; i++) {
+      await fs.writeFile(
+        path.join(root, "src", "utils", `f${i}.ts`),
+        `export function util${i}() { return ${i}; }\n`,
+        "utf8",
+      );
+    }
+
+    const exit = await runCli([
+      "scan",
+      root,
+      "--export-context",
+      "--export-context-md",
+      "--audience",
+      "simple",
+      "--max-tokens",
+      "400",
+      "--format",
+      "md",
+      "--quiet",
+    ]);
+
+    const raw = await fs.readFile(path.join(root, "MEMO_LOG_CONTEXT.json"), "utf8");
+    const parsed = ExportContextSchema.parse(JSON.parse(raw));
+    const markdown = await fs.readFile(path.join(root, "MEMO_LOG_CONTEXT.md"), "utf8");
+
+    expect(exit).toBe(0);
+    expect(parsed.audience).toBe("simple");
+    expect(parsed.entries[0]?.ref).toContain("src/auth/login.ts");
+    expect(parsed.entries.every((entry) => entry.simple !== undefined)).toBe(true);
+    expect(parsed.budget.maxTokens).toBe(400);
+    expect(parsed.budget.truncated).toBe(true);
+    expect(parsed.budget.estimatedTokens).toBeLessThanOrEqual(400);
+    expect(markdown).toContain("Verified facts only");
+    expect(markdown).toContain("src/auth/login.ts");
+  });
+
+  it("scan --export-context is deterministic when state is reset", async () => {
+    const root = await makeTempDir("memolog-cli-export-deterministic-");
+    await runCli(["init", root]);
+    await fs.mkdir(path.join(root, "src"), { recursive: true });
+    await fs.writeFile(path.join(root, "src", "util.ts"), "export function clip(s: string) { return s.slice(0, 1); }\n", "utf8");
+
+    await runCli(["scan", root, "--export-context", "--format", "md", "--quiet"]);
+    const first = await fs.readFile(path.join(root, "MEMO_LOG_CONTEXT.json"), "utf8");
+
+    await fs.rm(path.join(root, ".memo-log"), { recursive: true, force: true });
+    await fs.rm(path.join(root, "MEMO_LOG.md"), { force: true });
+    await fs.rm(path.join(root, "MEMO_LOG_CONTEXT.json"), { force: true });
+
+    await runCli(["scan", root, "--export-context", "--format", "md", "--quiet"]);
+    const second = await fs.readFile(path.join(root, "MEMO_LOG_CONTEXT.json"), "utf8");
+
+    expect(second).toBe(first);
   });
 
   it("scan --infer-runtime uses the scan snapshot when JSON is not written", async () => {

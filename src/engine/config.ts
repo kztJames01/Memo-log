@@ -263,6 +263,54 @@ function mergeConfigLayers(
     mode: overrideConfig.mode ?? fileConfig.mode ?? defaults.mode,
     filter: overrideConfig.filter ?? fileConfig.filter ?? defaults.filter,
     trackTypes: overrideConfig.trackTypes ?? fileConfig.trackTypes ?? defaults.trackTypes,
+    ranking: {
+      weights: {
+        changeSize:
+          overrideConfig.ranking?.weights.changeSize ??
+          fileConfig.ranking?.weights.changeSize ??
+          defaults.ranking.weights.changeSize,
+        exportChange:
+          overrideConfig.ranking?.weights.exportChange ??
+          fileConfig.ranking?.weights.exportChange ??
+          defaults.ranking.weights.exportChange,
+        category:
+          overrideConfig.ranking?.weights.category ??
+          fileConfig.ranking?.weights.category ??
+          defaults.ranking.weights.category,
+        recency:
+          overrideConfig.ranking?.weights.recency ??
+          fileConfig.ranking?.weights.recency ??
+          defaults.ranking.weights.recency,
+        dependents:
+          overrideConfig.ranking?.weights.dependents ??
+          fileConfig.ranking?.weights.dependents ??
+          defaults.ranking.weights.dependents,
+      },
+    },
+    docs: {
+      criticalPaths:
+        overrideConfig.docs?.criticalPaths ??
+        fileConfig.docs?.criticalPaths ??
+        defaults.docs.criticalPaths,
+      requireDocComments:
+        overrideConfig.docs?.requireDocComments ??
+        fileConfig.docs?.requireDocComments ??
+        defaults.docs.requireDocComments,
+    },
+    rustCore:
+      overrideConfig.rustCore ??
+      fileConfig.rustCore ??
+      defaults.rustCore,
+    exportContext: {
+      defaultMaxTokens:
+        overrideConfig.exportContext?.defaultMaxTokens ??
+        fileConfig.exportContext?.defaultMaxTokens ??
+        defaults.exportContext.defaultMaxTokens,
+      reorder:
+        overrideConfig.exportContext?.reorder ??
+        fileConfig.exportContext?.reorder ??
+        defaults.exportContext.reorder,
+    },
   };
 }
 

@@ -2,7 +2,9 @@ export enum ExitCode {
   Success = 0,
   ConfigError = 2,
   SecurityError = 3,
-  RuntimeError = 4
+  RuntimeError = 4,
+  /** `--check-docs` found undocumented exports in critical paths. */
+  DocsCheckFailed = 5
 }
 
 export class CliError extends Error {

@@ -61,12 +61,28 @@ export async function resolveExtractForFile(
     return { extract: null, warnings, fromCache: false, parseMs: Date.now() - start };
   }
 
-  const mappedExports = parsed.exports.map((exp) => ({
-    name: exp.name,
-    line: exp.line,
-    column: exp.column,
-    kind: exp.kind,
-  }));
+  // Signatures are emitted separately by parsers. Attach them to the export
+  // they describe so structural diffs can detect signature changes without
+  // re-parsing the file.
+  const signatureByName = new Map<string, string>();
+  for (const sig of parsed.signatures) {
+    if (!signatureByName.has(sig.name)) {
+      signatureByName.set(sig.name, sig.signature);
+    }
+  }
+
+  const mappedExports = parsed.exports.map((exp) => {
+    const doc = exp.jsdoc?.trim();
+    const signature = signatureByName.get(exp.name);
+    return {
+      name: exp.name,
+      line: exp.line,
+      column: exp.column,
+      kind: exp.kind,
+      ...(doc ? { doc } : {}),
+      ...(signature ? { signature } : {}),
+    };
+  });
 
   const { tracked } = filterExports(mappedExports, relPath, sigOptions);
   if (tracked.length === 0) {

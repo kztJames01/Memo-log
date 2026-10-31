@@ -97,6 +97,59 @@ describe("config validation", () => {
     expect(() => loadAiMemoryConfig({ targetDir: root })).toThrow();
   });
 
+  it("defaults ranking weights and accepts partial overrides", async () => {
+    const root = await makeTempDir("memolog-config-ranking-");
+    const defaults = loadAiMemoryConfig({ targetDir: root });
+    expect(defaults.config.ranking.weights.category).toBe(0.25);
+
+    await fs.writeFile(
+      path.join(root, ".memolog.json"),
+      JSON.stringify({ ranking: { weights: { category: 0.5 } } }),
+      "utf8",
+    );
+    const overridden = loadAiMemoryConfig({ targetDir: root });
+    expect(overridden.config.ranking.weights.category).toBe(0.5);
+    expect(overridden.config.ranking.weights.changeSize).toBe(0.2);
+  });
+
+  it("rejects negative ranking weights", async () => {
+    const root = await makeTempDir("memolog-config-ranking-bad-");
+    await fs.writeFile(
+      path.join(root, ".memolog.json"),
+      JSON.stringify({ ranking: { weights: { category: -1 } } }),
+      "utf8",
+    );
+
+    expect(() => loadAiMemoryConfig({ targetDir: root })).toThrow();
+  });
+
+  it("defaults export context to a 1M ceiling and accepts overrides", async () => {
+    const root = await makeTempDir("memolog-config-export-");
+    const defaults = loadAiMemoryConfig({ targetDir: root });
+    expect(defaults.config.exportContext.defaultMaxTokens).toBe(1_000_000);
+    expect(defaults.config.exportContext.reorder).toBe(true);
+
+    await fs.writeFile(
+      path.join(root, ".memolog.json"),
+      JSON.stringify({ exportContext: { defaultMaxTokens: 4000, reorder: false } }),
+      "utf8",
+    );
+    const overridden = loadAiMemoryConfig({ targetDir: root });
+    expect(overridden.config.exportContext.defaultMaxTokens).toBe(4000);
+    expect(overridden.config.exportContext.reorder).toBe(false);
+  });
+
+  it("rejects a non-positive export context budget", async () => {
+    const root = await makeTempDir("memolog-config-export-bad-");
+    await fs.writeFile(
+      path.join(root, ".memolog.json"),
+      JSON.stringify({ exportContext: { defaultMaxTokens: 0 } }),
+      "utf8",
+    );
+
+    expect(() => loadAiMemoryConfig({ targetDir: root })).toThrow();
+  });
+
   it("rejects malformed output paths", async () => {
     const root = await makeTempDir("memolog-config-output-");
     const configPath = path.join(root, ".memolog.json");

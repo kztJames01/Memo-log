@@ -174,6 +174,8 @@ describe("cli behavior", () => {
     expect(text).not.toContain("--infer-runtime");
     expect(text).not.toContain("--max-depth");
     expect(text).not.toContain("--include-agent-notes");
+    expect(text).not.toContain("--export-context");
+    expect(text).not.toContain("--max-tokens");
   });
 
   it("scan --help-advanced shows power-user flags", async () => {
@@ -192,6 +194,10 @@ describe("cli behavior", () => {
     const text = chunks.join("");
     expect(text).toContain("--out");
     expect(text).toContain("--filter");
+    expect(text).toContain("--export-context");
+    expect(text).toContain("--audience");
+    expect(text).toContain("--max-tokens");
+    expect(text).toContain("--export-context-md");
     expect(text).not.toContain("--infer-runtime");
   });
 
@@ -213,10 +219,33 @@ describe("cli behavior", () => {
     expect(text).toContain("--export-context");
   });
 
-  it("rejects engine knobs as CLI flags", async () => {
+  it("rejects engine knobs as CLI flags with a config deprecation message", async () => {
     const root = await makeTempDir("memolog-cli-moved-flag-");
     await runCli(["init", root]);
-    const exit = await runCli(["scan", root, "--max-depth", "3"]);
+    const errors: string[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => {
+      errors.push(args.map((entry) => String(entry)).join(" "));
+    };
+    let exit = 0;
+    try {
+      exit = await runCli(["scan", root, "--max-depth", "3"]);
+    } finally {
+      console.error = originalError;
+    }
+
+    const text = errors.join(" ");
     expect(exit).not.toBe(0);
+    expect(text).toContain("DEPRECATED FLAG");
+    expect(text).toContain(".memolog.json");
+  });
+
+  it("rejects export-context modifiers without --export-context", async () => {
+    const root = await makeTempDir("memolog-cli-export-modifier-");
+    await runCli(["init", root]);
+
+    expect(await runCli(["scan", root, "--max-tokens", "100"])).not.toBe(0);
+    expect(await runCli(["scan", root, "--audience", "simple"])).not.toBe(0);
+    expect(await runCli(["scan", root, "--export-context-md"])).not.toBe(0);
   });
 });

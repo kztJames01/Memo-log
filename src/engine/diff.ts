@@ -9,10 +9,36 @@ export const STATE_DIR = ".memo-log";
 
 export type ChangeType = "ADDED" | "MODIFIED" | "REMOVED" | "UNTOUCHED";
 
+export interface StoredExportState {
+  kind: string;
+  line?: number | undefined;
+  signature?: string | undefined;
+}
+
 export interface FileState {
   hash: string;
   fingerprint: string;
   changedAt: number;
+  /**
+   * Structural export data captured at scan time. Optional for backwards
+   * compatibility with state files written before Phase B.
+   */
+  exports?: Record<string, StoredExportState> | undefined;
+}
+
+export type BreakingChangeKind =
+  | "EXPORT_REMOVED"
+  | "EXPORT_KIND_CHANGED"
+  | "SIGNATURE_CHANGED"
+  | "FILE_REMOVED";
+
+export interface BreakingChange {
+  path: string;
+  kind: BreakingChangeKind;
+  exportName?: string | undefined;
+  previous?: string | undefined;
+  current?: string | undefined;
+  line?: number | undefined;
 }
 
 export interface StateV2 {
@@ -98,6 +124,24 @@ export function saveState(state: StateV2, rootDir: string): void {
   atomicWriteJsonSync(join(rootDir, STATE_DIR), "state.json", state);
 }
 
+function buildExportState(extract: AstExtract): Record<string, StoredExportState> {
+  const exports: Record<string, StoredExportState> = {};
+  const ordered = [...extract.exports].sort((a, b) => {
+    const byName = a.name.localeCompare(b.name);
+    if (byName !== 0) return byName;
+    return a.line - b.line;
+  });
+
+  for (const exp of ordered) {
+    exports[exp.name] = {
+      kind: exp.kind,
+      line: exp.line,
+      ...(exp.signature !== undefined ? { signature: exp.signature } : {}),
+    };
+  }
+  return exports;
+}
+
 export function computeFileState(extract: AstExtract): FileState {
   const hashInput =
     extract.contentHash ??
@@ -110,7 +154,121 @@ export function computeFileState(extract: AstExtract): FileState {
     hash: computeContentHash(hashInput),
     fingerprint: computeFingerprint(extract),
     changedAt: Date.now(),
+    exports: buildExportState(extract),
   };
+}
+
+/**
+ * Compare persisted structural state against the current scan and report
+ * changes that can break consumers. Only facts already stored in state are
+ * used; files written by older versions without export data are skipped
+ * rather than guessed at.
+ */
+export function detectBreakingChanges(
+  previousState: StateV2 | null,
+  currentExtracts: readonly AstExtract[],
+): BreakingChange[] {
+  if (previousState === null) {
+    return [];
+  }
+
+  const currentMap = new Map<string, AstExtract>();
+  for (const extract of currentExtracts) {
+    currentMap.set(normalizePathForState(extract.file), extract);
+  }
+
+  const changes: BreakingChange[] = [];
+  const previousPaths = Object.keys(previousState.files).sort((a, b) => a.localeCompare(b));
+
+  for (const prevPath of previousPaths) {
+    const prev = previousState.files[prevPath];
+    if (!prev) {
+      continue;
+    }
+    const current = currentMap.get(prevPath);
+
+    if (!current) {
+      changes.push({
+        path: prevPath,
+        kind: "FILE_REMOVED",
+        ...(prev.exports !== undefined
+          ? { previous: `${Object.keys(prev.exports).length} export(s)` }
+          : {}),
+        line: 1,
+      });
+      continue;
+    }
+
+    if (!prev.exports) {
+      continue;
+    }
+
+    const currentExports = buildExportState(current);
+    const previousNames = Object.keys(prev.exports).sort((a, b) => a.localeCompare(b));
+
+    for (const name of previousNames) {
+      const prevExport = prev.exports[name];
+      if (!prevExport) {
+        continue;
+      }
+      const currentExport = currentExports[name];
+
+      if (!currentExport) {
+        changes.push({
+          path: prevPath,
+          kind: "EXPORT_REMOVED",
+          exportName: name,
+          previous: formatStoredExport(prevExport),
+          line: prevExport.line ?? 1,
+        });
+        continue;
+      }
+
+      if (
+        prevExport.signature !== undefined &&
+        currentExport.signature !== undefined &&
+        prevExport.signature !== currentExport.signature
+      ) {
+        changes.push({
+          path: prevPath,
+          kind: "SIGNATURE_CHANGED",
+          exportName: name,
+          previous: prevExport.signature,
+          current: currentExport.signature,
+          line: currentExport.line ?? 1,
+        });
+        continue;
+      }
+
+      if (prevExport.kind !== currentExport.kind) {
+        changes.push({
+          path: prevPath,
+          kind: "EXPORT_KIND_CHANGED",
+          exportName: name,
+          previous: prevExport.kind,
+          current: currentExport.kind,
+          line: currentExport.line ?? 1,
+        });
+      }
+    }
+  }
+
+  changes.sort((a, b) => {
+    const byPath = a.path.localeCompare(b.path);
+    if (byPath !== 0) return byPath;
+    const byKind = a.kind.localeCompare(b.kind);
+    if (byKind !== 0) return byKind;
+    return (a.exportName ?? "").localeCompare(b.exportName ?? "");
+  });
+
+  return changes;
+}
+
+function formatStoredExport(state: StoredExportState): string {
+  if (state.signature) {
+    return state.signature;
+  }
+  return state.kind;
 }
 
 export function diffStates(

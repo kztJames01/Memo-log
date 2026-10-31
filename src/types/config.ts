@@ -1,5 +1,9 @@
 import * as path from "node:path";
 import { z } from "zod";
+import {
+  DEFAULT_RANKING_CONFIG,
+  RankingConfigSchema,
+} from "./ranking.js";
 
 export const AIMEMORY_CONFIG_FILE = ".memolog.json";
 
@@ -8,6 +12,53 @@ export const AiMemoryModeSchema = z.enum(["tech", "simple", "dual", "brief"]);
 export const FilterLevelSchema = z.enum(["trivial", "logic", "all"]);
 
 const StringListSchema = z.array(z.string().trim().min(1));
+
+export const DEFAULT_CRITICAL_PATHS = [
+  "src/auth/**",
+  "src/api/**",
+  "src/security/**",
+] as const;
+
+export const DocsConfigSchema = z
+  .object({
+    criticalPaths: StringListSchema.default([...DEFAULT_CRITICAL_PATHS]),
+    requireDocComments: z.boolean().default(true),
+  })
+  .strict();
+
+export type DocsConfig = z.infer<typeof DocsConfigSchema>;
+
+export const DEFAULT_DOCS_CONFIG: DocsConfig = {
+  criticalPaths: [...DEFAULT_CRITICAL_PATHS],
+  requireDocComments: true,
+};
+
+export const RustCoreModeSchema = z.enum(["off", "auto", "required"]);
+export type RustCoreMode = z.infer<typeof RustCoreModeSchema>;
+
+// Context-pack defaults. 1M is a ceiling, not a target: the pack still ranks,
+// deduplicates, and truncates, so small projects stay small.
+export const DEFAULT_EXPORT_CONTEXT_MAX_TOKENS = 1_000_000;
+
+export const ExportContextConfigSchema = z
+  .object({
+    defaultMaxTokens: z
+      .number()
+      .int()
+      .positive()
+      .default(DEFAULT_EXPORT_CONTEXT_MAX_TOKENS),
+    // LongContextReorder places the highest-impact facts at the start and end
+    // of the pack so the middle of a long context is never the most important.
+    reorder: z.boolean().default(true),
+  })
+  .strict();
+
+export type ExportContextConfig = z.infer<typeof ExportContextConfigSchema>;
+
+export const DEFAULT_EXPORT_CONTEXT_CONFIG: ExportContextConfig = {
+  defaultMaxTokens: DEFAULT_EXPORT_CONTEXT_MAX_TOKENS,
+  reorder: true,
+};
 
 const OutputPathSchema = z
   .string()
@@ -35,6 +86,12 @@ export const AiMemoryConfigSchema = z
     mode: AiMemoryModeSchema,
     filter: FilterLevelSchema.optional().default("logic"),
     trackTypes: z.boolean().optional().default(false),
+    ranking: RankingConfigSchema.optional().default(DEFAULT_RANKING_CONFIG),
+    docs: DocsConfigSchema.optional().default(DEFAULT_DOCS_CONFIG),
+    rustCore: RustCoreModeSchema.optional().default("auto"),
+    exportContext: ExportContextConfigSchema.optional().default(
+      DEFAULT_EXPORT_CONTEXT_CONFIG,
+    ),
   })
   .strict();
 
@@ -49,6 +106,10 @@ export const AiMemoryConfigOverridesSchema = z
     mode: AiMemoryModeSchema.optional(),
     filter: FilterLevelSchema.optional(),
     trackTypes: z.boolean().optional(),
+    ranking: RankingConfigSchema.optional(),
+    docs: DocsConfigSchema.partial().optional(),
+    rustCore: RustCoreModeSchema.optional(),
+    exportContext: ExportContextConfigSchema.partial().optional(),
   })
   .strict();
 
@@ -75,6 +136,10 @@ export const DEFAULT_AI_MEMORY_CONFIG: AiMemoryConfig = {
   mode: "dual",
   filter: "logic",
   trackTypes: false,
+  ranking: DEFAULT_RANKING_CONFIG,
+  docs: DEFAULT_DOCS_CONFIG,
+  rustCore: "auto",
+  exportContext: DEFAULT_EXPORT_CONTEXT_CONFIG,
 };
 
 export function normalizeStringList(
@@ -144,6 +209,21 @@ export function normalizeAiMemoryConfig(
     mode: config.mode,
     filter: config.filter ?? "logic",
     trackTypes: config.trackTypes ?? false,
+    ranking: config.ranking ?? DEFAULT_RANKING_CONFIG,
+    docs: {
+      criticalPaths: normalizeStringList(
+        config.docs?.criticalPaths ?? DEFAULT_DOCS_CONFIG.criticalPaths,
+      ),
+      requireDocComments:
+        config.docs?.requireDocComments ?? DEFAULT_DOCS_CONFIG.requireDocComments,
+    },
+    rustCore: config.rustCore ?? "auto",
+    exportContext: {
+      defaultMaxTokens:
+        config.exportContext?.defaultMaxTokens ??
+        DEFAULT_EXPORT_CONTEXT_CONFIG.defaultMaxTokens,
+      reorder: config.exportContext?.reorder ?? DEFAULT_EXPORT_CONTEXT_CONFIG.reorder,
+    },
   };
 }
 

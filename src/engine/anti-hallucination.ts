@@ -19,6 +19,9 @@ export const MemoryEntrySchema = z.object({
   simple: z.string().min(1).trim().max(500),
   ref: FileRefSchema,
   category: EntryCategorySchema,
+  // Documentation text copied verbatim from the source file. Optional so
+  // snapshots without documented exports remain schema-compatible.
+  doc: z.string().min(1).trim().max(500).optional(),
 });
 
 export type MemoryEntry = z.infer<typeof MemoryEntrySchema>;
@@ -76,11 +79,8 @@ export function validateOutput(json: unknown, _targetDir: string): MemorySnapsho
     }
   }
 
-  // Warning aggregation for non-fatal parse issues
-  if (data.entries.length === 0) {
-    console.warn(" No extractable structures found. Output may be sparse.");
-  }
-
+  // Empty snapshots are valid (for example, an empty project). Callers decide
+  // whether to surface a warning; quiet/CI mode must never get stray banners.
   return data;
 }
 //deteministinc audit log

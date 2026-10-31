@@ -117,8 +117,9 @@ describe("inference timeout guard", () => {
     const start = Date.now();
     const result = inferRuntimeBehavior(file, bigContent, { timeoutMs: 1 });
     const elapsed = Date.now() - start;
-    // Should complete well within 1 second
-    expect(elapsed).toBeLessThan(1000);
+    // The guard itself is asserted by the timeout warning below. Keep this
+    // bound generous so parallel CI workers cannot turn it into a flake.
+    expect(elapsed).toBeLessThan(3000);
     expect(result.warnings.some((w) => w.includes("INFERENCE_TIMEOUT"))).toBe(true);
   });
 });

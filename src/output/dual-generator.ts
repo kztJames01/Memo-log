@@ -107,12 +107,14 @@ export function generateDualOutput(
       }
 
       try {
+        const doc = exp.doc?.trim();
         const entry = MemoryEntrySchema.parse({
           id: createDeterministicEntryId(extract.file, exp.name, exp.line, exp.column),
           tech: techLabel,
           simple: simpleLabel,
           ref,
           category: cat,
+          ...(doc ? { doc: doc.slice(0, 500) } : {}),
         });
         entries.push(entry);
       } catch (error) {
@@ -214,6 +216,9 @@ export function renderMarkdown(data: MemorySnapshot, mode: Mode): string {
         lines.push(`### ${emoji} ${category.toUpperCase()} (${catEntries.length})`);
         for (const entry of catEntries) {
           lines.push(`- ${entry.tech} ${entry.ref}`);
+          if (entry.doc) {
+            lines.push(`  > ${entry.doc}`);
+          }
         }
         lines.push("");
       }

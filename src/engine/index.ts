@@ -9,15 +9,18 @@ import { createDefaultConfig, type InitResult } from "./init.js";
 import {
   runScanCommand,
   runStructuralScan,
+  collectStructuralScan,
   type OutputFormat,
   type RunScanCommandInput,
   type RunScanCommandResult,
-  type ScanExecutionOptions
+  type ScanExecutionOptions,
+  type StructuralScanDetails
 } from "./scan.js";
 import { CliError, ExitCode } from "./errors.js";
 import type { AstExtract, StructuralScanOptions } from "../types/scan.js";
 import {
   diffStates,
+  detectBreakingChanges,
   buildCurrentState,
   loadState,
   saveState,
@@ -27,15 +30,42 @@ import {
   writeStateAtomic,
   clearState,
   getDiffSummary,
+  type BreakingChange,
   type DiffResult,
   type FileDiff,
   type ChangeType,
   type FileState,
   STATE_DIR
 } from "./diff.js";
+import { writeDependencyGraph } from "./moduleResolution.js";
+import { evaluateDocsCoverage } from "./docsCheck.js";
+import { writeBreakingChangeScaffolds } from "./scaffolds.js";
+import { runChangelogCommand } from "./changelogCommand.js";
+import {
+  materializeTicket,
+  writeTicket,
+  loadTicket,
+  loadTickets
+} from "./tickets.js";
+import {
+  startSession,
+  completeSession,
+  loadCurrentSession,
+  loadSession
+} from "./sessions.js";
+import {
+  findRustCoreBinary,
+  getRustCoreInfo,
+  runRustCore,
+  rustWalk,
+  rustStructuralDiff,
+  rustRank,
+  detectBreakingChangesWithRust,
+  type RustCoreInfo
+} from "./rustCore.js";
 
 export type { AstExtract, StructuralScanOptions };
-export type { DiffResult, FileDiff, ChangeType, FileState };
+export type { BreakingChange, DiffResult, FileDiff, ChangeType, FileState, StructuralScanDetails };
 // narrows cli options to the config loader contract.
 export function loadEffectiveConfig(
   options: ScanExecutionOptions
@@ -74,7 +104,28 @@ export {
   loadAiMemoryConfig,
   runScanCommand,
   runStructuralScan,
+  collectStructuralScan,
   diffStates,
+  detectBreakingChanges,
+  writeDependencyGraph,
+  evaluateDocsCoverage,
+  writeBreakingChangeScaffolds,
+  runChangelogCommand,
+  materializeTicket,
+  writeTicket,
+  loadTicket,
+  loadTickets,
+  startSession,
+  completeSession,
+  loadCurrentSession,
+  loadSession,
+  findRustCoreBinary,
+  getRustCoreInfo,
+  runRustCore,
+  rustWalk,
+  rustStructuralDiff,
+  rustRank,
+  detectBreakingChangesWithRust,
   buildCurrentState,
   loadState,
   saveState,
@@ -88,6 +139,7 @@ export {
 };
 
 export type {
+  RustCoreInfo,
   InitResult,
   LoadedAiMemoryConfig,
   LoadAiMemoryConfigOptions,

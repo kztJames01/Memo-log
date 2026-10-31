@@ -14,6 +14,10 @@ export interface ExportInfo {
   line: number;
   column?: number;
   kind: ExportKind;
+  /** Documentation comment text that already exists in the source file. */
+  doc?: string | undefined;
+  /** Deterministic structural signature, used for breaking-change detection. */
+  signature?: string | undefined;
 }
 
 export interface AstExtract {

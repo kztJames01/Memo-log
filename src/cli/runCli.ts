@@ -13,6 +13,7 @@ import {
 } from "../engine/index.js";
 import type { AuditOptions } from "./audit.js";
 import type { ParsedFile } from "../parsers/types.js";
+import type { ConflictReport } from "../engine/conflicts.js";
 import { formatScanHelp } from "./scanHelp.js";
 
 // CLI entry point for deterministic project memory generation
@@ -40,6 +41,10 @@ interface ScanExecutionOptions {
   includeAgentNotes?: boolean | undefined;
   quiet?: boolean | undefined;
   filter?: string | undefined;
+  scaffoldDocs?: boolean | undefined;
+  mermaid?: boolean | undefined;
+  mermaidDepth?: number | undefined;
+  checkDocs?: boolean | undefined;
 }
 
 interface CommitCommandOptions {
@@ -52,6 +57,28 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const normalizeOptional = <T>(value: T | true | undefined): T | undefined =>
   value === true ? undefined : value;
+
+const parsePositiveInteger = (raw: string, flag: string): number => {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new CliError(
+      `${flag} must be a positive integer (received "${raw}").`,
+      ExitCode.ConfigError,
+    );
+  }
+  return value;
+};
+
+const parseNonNegativeInteger = (raw: string, flag: string): number => {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    throw new CliError(
+      `${flag} must be a non-negative integer (received "${raw}").`,
+      ExitCode.ConfigError,
+    );
+  }
+  return value;
+};
 
 // Convert errors to standardized exit codes for consistent CLI behavior
 const toExitCode = (error: unknown): number => {
@@ -77,8 +104,10 @@ const printErrorIfNeeded = (error: unknown): void => {
     return;
   }
 
-  if (error instanceof Error && error.message.trim().length > 0) {
-    console.error(error.message);
+  if (error instanceof Error) {
+    if (error.message.trim().length > 0) {
+      console.error(error.message);
+    }
     return;
   }
 
@@ -184,7 +213,14 @@ const buildProgram = (): Command => {
     .addOption(new Option("--filter <level>", "Significance filter").choices(["trivial", "logic", "all"]).hideHelp())
     .addOption(new Option("--infer-runtime", "Static runtime inference").hideHelp())
     .addOption(new Option("--agent-ui", "Multi-agent conflict report").hideHelp())
-    .addOption(new Option("--export-context", "Write MEMO_LOG_CONTEXT.json for LLM paste").hideHelp())
+    .addOption(new Option("--export-context", "Write ranked MEMO_LOG_CONTEXT.json for LLM paste").hideHelp())
+    .addOption(new Option("--export-context-md", "Also write MEMO_LOG_CONTEXT.md").hideHelp())
+    .addOption(new Option("--audience <mode>", "Context audience: tech or simple").choices(["tech", "simple"]).hideHelp())
+    .addOption(new Option("--max-tokens <n>", "Hard token budget for exported context").hideHelp())
+    .addOption(new Option("--mermaid", "Write MEMO_LOG_DEPS.md Mermaid dependency graph").hideHelp())
+    .addOption(new Option("--mermaid-depth <n>", "Limit Mermaid graph to N import hops").hideHelp())
+    .addOption(new Option("--scaffold-docs", "Write CHANGELOG/MIGRATION scaffolds on breaking changes").hideHelp())
+    .addOption(new Option("--check-docs", "Fail when changed critical files lack doc comments").hideHelp())
     .addOption(new Option("--confirm", "Script-only watch confirm (no TTY)").hideHelp())
     .addOption(new Option("--max-depth [n]").hideHelp())
     .addOption(new Option("--timeout-ms [n]").hideHelp())
@@ -199,6 +235,13 @@ const buildProgram = (): Command => {
       inferRuntime?: boolean;
       agentUi?: boolean;
       exportContext?: boolean;
+      exportContextMd?: boolean;
+      audience?: "tech" | "simple";
+      maxTokens?: string;
+      mermaid?: boolean;
+      mermaidDepth?: string;
+      scaffoldDocs?: boolean;
+      checkDocs?: boolean;
       helpAdvanced?: boolean;
       helpExperimental?: boolean;
       maxDepth?: unknown;
@@ -216,10 +259,45 @@ const buildProgram = (): Command => {
       }
       if (options.maxDepth !== undefined || options.timeoutMs !== undefined || options.maxFileSizeBytes !== undefined || options.trackTypes) {
         throw new CliError(
-          "maxDepth, timeoutMs, maxFileSizeBytes, and trackTypes belong in .memolog.json, not CLI flags.",
+          "DEPRECATED FLAG: engine limits are no longer CLI flags. Put maxDepth, timeoutMs, maxFileSizeBytes, and trackTypes in .memolog.json (run `memo-log init <dir>` to create one).",
           ExitCode.ConfigError,
         );
       }
+
+      if (!options.exportContext) {
+        if (options.audience !== undefined) {
+          throw new CliError(
+            "--audience can only be used with --export-context.",
+            ExitCode.ConfigError,
+          );
+        }
+        if (options.maxTokens !== undefined) {
+          throw new CliError(
+            "--max-tokens can only be used with --export-context.",
+            ExitCode.ConfigError,
+          );
+        }
+        if (options.exportContextMd === true) {
+          throw new CliError(
+            "--export-context-md can only be used with --export-context.",
+            ExitCode.ConfigError,
+          );
+        }
+      }
+
+      if (options.mermaidDepth !== undefined && options.mermaid !== true) {
+        throw new CliError(
+          "--mermaid-depth can only be used with --mermaid.",
+          ExitCode.ConfigError,
+        );
+      }
+
+      const exportMaxTokens = options.maxTokens !== undefined
+        ? parsePositiveInteger(options.maxTokens, "--max-tokens")
+        : undefined;
+      const mermaidDepth = options.mermaidDepth !== undefined
+        ? parsePositiveInteger(options.mermaidDepth, "--mermaid-depth")
+        : undefined;
 
       const scanOptions: ScanExecutionOptions = { targetDir };
       if (options.mode !== undefined) {
@@ -245,23 +323,77 @@ const buildProgram = (): Command => {
       if (options.filter !== undefined) {
         scanOptions.filter = options.filter;
       }
+      if (options.mermaid === true) {
+        scanOptions.mermaid = true;
+        if (mermaidDepth !== undefined) {
+          scanOptions.mermaidDepth = mermaidDepth;
+        }
+      }
+      if (options.scaffoldDocs === true) {
+        scanOptions.scaffoldDocs = true;
+      }
+      if (options.checkDocs === true) {
+        scanOptions.checkDocs = true;
+      }
 
       const effectiveConfig = await loadEffectiveConfig(scanOptions);
+
+      // Confirm watch access before doing any scan work, so non-interactive
+      // runs fail fast instead of scanning and then refusing to watch.
+      if (options.watch) {
+        const { ensureWatchAllowed } = await import("../engine/watchConfirm.js");
+        await ensureWatchAllowed(effectiveConfig.rootDir, options.confirm === true, {
+          quiet: options.quiet === true,
+        });
+      }
+
       const result = await runScanCommand({ ...scanOptions, effectiveConfig });
+
+      if (options.checkDocs === true && result.docsCheck) {
+        if (options.quiet) {
+          process.stdout.write(`${JSON.stringify(result.docsCheck)}\n`);
+        } else {
+          const { renderDocsCheck } = await import("../engine/docsCheck.js");
+          console.log(renderDocsCheck(result.docsCheck));
+        }
+        if (!result.docsCheck.ok) {
+          throw new CliError("", ExitCode.DocsCheckFailed);
+        }
+      }
 
       if (options.inferRuntime) {
         await runRuntimeInference(targetDir, result.snapshot.entries);
       }
 
+      let conflictReport: ConflictReport | null = null;
       if (options.agentUi) {
-        await runAgentConflictDetection(targetDir, options.quiet ?? false);
+        conflictReport = await runAgentConflictDetection(targetDir, options.quiet ?? false);
       }
 
       if (options.exportContext) {
         const { writeExportContext } = await import("./exportContext.js");
-        const ctxPath = writeExportContext(effectiveConfig.rootDir, result.jsonPath, result.snapshot);
+        const written = writeExportContext(
+          effectiveConfig.rootDir,
+          result.jsonPath,
+          result.snapshot,
+          {
+            audience: options.audience ?? "tech",
+            maxTokens:
+              exportMaxTokens ??
+              effectiveConfig.config.exportContext.defaultMaxTokens,
+            weights: effectiveConfig.config.ranking.weights,
+            diffResult: result.diffResult,
+            extracts: result.extracts,
+            reorder: effectiveConfig.config.exportContext.reorder,
+            ...(conflictReport !== null ? { conflicts: conflictReport.conflicts } : {}),
+            markdown: options.exportContextMd === true,
+          },
+        );
         if (!options.quiet) {
-          console.log(`Export context: ${ctxPath}`);
+          console.log(`Export context: ${written.jsonPath}`);
+          if (written.markdownPath) {
+            console.log(`Export context (markdown): ${written.markdownPath}`);
+          }
         }
       }
 
@@ -273,12 +405,15 @@ const buildProgram = (): Command => {
         if (result.jsonPath) {
           console.log(`JSON: ${result.jsonPath}`);
         }
+        if (result.dependencyGraph) {
+          console.log(`Dependency graph: ${result.dependencyGraph.path}`);
+        }
+        if (result.scaffolds?.written) {
+          console.log(`Scaffolds updated for ${result.breakingChanges.length} breaking change(s).`);
+        }
       }
 
       if (options.watch) {
-        const { ensureWatchAllowed } = await import("../engine/watchConfirm.js");
-        await ensureWatchAllowed(effectiveConfig.rootDir, options.confirm === true);
-
         const { startWatcher } = await import("../engine/watcher.js");
         const sigOptions = {
           filter: (scanOptions.filter as "trivial" | "logic" | "all") ?? effectiveConfig.config.filter ?? "logic",
@@ -323,6 +458,674 @@ const buildProgram = (): Command => {
       const { validateMemoryJsonFile } = await import("../engine/validate.js");
       const snapshot = validateMemoryJsonFile(file);
       process.stdout.write(`OK schema v${snapshot.version} entries=${snapshot.entries.length}\n`);
+    });
+
+  program
+    .command("changelog")
+    .argument("[targetDir]", "Directory to analyze", ".")
+    .description("Write CHANGELOG/MIGRATION scaffolds for structural breaking changes")
+    .option("--json", "Machine-readable output")
+    .option("-q, --quiet", "Suppress human output")
+    .action(async (targetDir: string, options: { json?: boolean; quiet?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const { runChangelogCommand } = await import("../engine/changelogCommand.js");
+      const result = await runChangelogCommand(loadedConfig);
+
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify({
+          breakingChanges: result.breakingChanges,
+          written: result.scaffolds.written,
+          fingerprint: result.scaffolds.fingerprint,
+          changelogPath: result.scaffolds.changelogPath,
+          migrationPath: result.scaffolds.migrationPath,
+          diffSummary: result.diffSummary,
+        })}\n`);
+        return;
+      }
+
+      if (options.quiet === true) {
+        return;
+      }
+
+      if (result.breakingChanges.length === 0) {
+        console.log("No breaking changes detected.");
+        return;
+      }
+      console.log(`Breaking changes: ${result.breakingChanges.length}`);
+      console.log(`CHANGELOG: ${result.scaffolds.changelogPath}`);
+      console.log(`Migration guide: ${result.scaffolds.migrationPath}`);
+    });
+
+  const session = program
+    .command("session")
+    .description("Start, end, or inspect a deterministic work session");
+
+  session
+    .command("start")
+    .argument("[label]", "Optional session label")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--force", "Replace an already-active session")
+    .option("--json", "Machine-readable output")
+    .action(async (label: string | undefined, options: { dir: string; force?: boolean; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { runSessionStart } = await import("../engine/sessionCommands.js");
+      const result = runSessionStart({
+        rootDir: loadedConfig.rootDir,
+        ...(label !== undefined ? { label } : {}),
+        ...(options.force !== undefined ? { force: options.force } : {}),
+      });
+
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(result.session)}\n`);
+        return;
+      }
+      console.log(`Session started: ${result.session.id}${result.session.label ? ` (${result.session.label})` : ""}`);
+    });
+
+  session
+    .command("end")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .action(async (options: { dir: string; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { runSessionEnd } = await import("../engine/sessionCommands.js");
+      const result = await runSessionEnd({ loadedConfig });
+
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify({
+          session: result.session,
+          ticket: result.ticket?.ticket,
+          diffSummary: result.diffSummary,
+          breakingChangeCount: result.breakingChangeCount,
+        })}\n`);
+        return;
+      }
+
+      if (!result.ticket) {
+        console.log(`Session ended: ${result.session.id} (no structural changes)`);
+        return;
+      }
+      console.log(`Session ended: ${result.session.id}`);
+      console.log(`Ticket: ${result.ticket.ticket.id}`);
+      console.log(`Ticket JSON: ${result.ticket.jsonPath}`);
+      console.log(`Ticket Markdown: ${result.ticket.markdownPath}`);
+    });
+
+  session
+    .command("status")
+    .argument("[id]", "Session id (defaults to the active session)")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .action(async (id: string | undefined, options: { dir: string; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { runSessionStatus } = await import("../engine/sessionCommands.js");
+      const result = runSessionStatus(loadedConfig.rootDir, id);
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+        return;
+      }
+      if (!result.session) {
+        console.log("No session found.");
+        return;
+      }
+      console.log(`${result.session.id} [${result.session.status}] started ${result.session.startedAt}`);
+      if (result.session.endedAt) {
+        console.log(`ended ${result.session.endedAt}`);
+      }
+      if (result.session.ticketId) {
+        console.log(`ticket ${result.session.ticketId}`);
+      }
+    });
+
+  program
+    .command("query")
+    .argument("[targetDir]", "Directory containing MEMO_LOG.json", ".")
+    .description("Ranked, reference-anchored retrieval from MEMO_LOG.json")
+    .option("--category <category>", "Filter by category")
+    .option("--kind <kind>", "Filter by export kind")
+    .option("--file <path>", "Target file for structural dependents/dependencies")
+    .option("--structural", "Merge recent diffs, category, and dependency sources")
+    .option("--reorder", "Apply LongContextReorder to the final slice")
+    .option("--limit <n>", "Maximum results", "20")
+    .option("--audience <mode>", "tech or simple", "tech")
+    .option("--json", "Machine-readable output")
+    .action(async (targetDir: string, options: {
+      category?: string;
+      kind?: string;
+      file?: string;
+      structural?: boolean;
+      reorder?: boolean;
+      limit: string;
+      audience: "tech" | "simple";
+      json?: boolean;
+    }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const {
+        buildQueryPayload,
+        parseAudienceFilter,
+        parseCategoryFilter,
+        renderQuery,
+      } = await import("./query.js");
+      const payload = buildQueryPayload({
+        rootDir: loadedConfig.rootDir,
+        jsonPath: loadedConfig.config.output.json,
+        category: parseCategoryFilter(options.category),
+        ...(options.kind !== undefined ? { kind: options.kind } : {}),
+        ...(options.file !== undefined ? { file: options.file } : {}),
+        structural: options.structural === true,
+        ...(options.reorder === true ? { reorder: true } : {}),
+        limit: parsePositiveInteger(options.limit, "--limit"),
+        audience: parseAudienceFilter(options.audience),
+        weights: loadedConfig.config.ranking.weights,
+      });
+
+      process.stdout.write(
+        options.json === true
+          ? `${JSON.stringify(payload)}\n`
+          : `${renderQuery(payload)}\n`,
+      );
+    });
+
+  program
+    .command("tickets")
+    .argument("[targetDir]", "Directory containing .memo-log/tickets", ".")
+    .description("List deterministic session tickets")
+    .option("--state <state>", "open, needs_review, done, or blocked")
+    .option("--category <category>", "Filter by change category")
+    .option("--recent", "Show the most recent tickets")
+    .option("--limit <n>", "Maximum results")
+    .option("--interactive", "Open the keyboard menu")
+    .option("--json", "Machine-readable output")
+    .action(async (targetDir: string, options: {
+      state?: string;
+      category?: string;
+      recent?: boolean;
+      limit?: string;
+      interactive?: boolean;
+      json?: boolean;
+    }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const {
+        loadTicketList,
+        parseCategoryFilter,
+        parseTicketStateFilter,
+        renderTickets,
+      } = await import("./query.js");
+
+      if (options.interactive === true && options.json !== true) {
+        const { runInboxCommand } = await import("./inbox.js");
+        await runInboxCommand({
+          rootDir: loadedConfig.rootDir,
+          state: parseTicketStateFilter(options.state),
+          category: parseCategoryFilter(options.category),
+          limit: options.limit !== undefined
+            ? parsePositiveInteger(options.limit, "--limit")
+            : options.recent === true
+              ? 5
+              : undefined,
+          interactive: true,
+        });
+        return;
+      }
+
+      const limit = options.limit !== undefined
+        ? parsePositiveInteger(options.limit, "--limit")
+        : options.recent === true
+          ? 5
+          : 20;
+      const tickets = loadTicketList({
+        rootDir: loadedConfig.rootDir,
+        state: parseTicketStateFilter(options.state),
+        category: parseCategoryFilter(options.category),
+        limit,
+      });
+
+      process.stdout.write(
+        options.json === true
+          ? `${JSON.stringify(tickets)}\n`
+          : `${renderTickets(tickets)}\n`,
+      );
+    });
+
+  program
+    .command("ticket")
+    .argument("<id>", "Ticket id, for example T-0123456789ab")
+    .argument("[action]", "accept | done | block | reopen | check | uncheck")
+    .argument("[value]", "Block reason, or checklist item id/index for check/uncheck")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .description("Print or transition one deterministic ticket")
+    .action(async (
+      id: string,
+      action: string | undefined,
+      value: string | undefined,
+      options: { dir: string; json?: boolean },
+    ) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { loadTicket } = await import("../engine/tickets.js");
+      const {
+        markChecklistItem,
+        parseTicketAction,
+        transitionTicket,
+      } = await import("../engine/ticketCommands.js");
+
+      const ticketAction = action === "check" || action === "uncheck"
+        ? undefined
+        : parseTicketAction(action);
+
+      if (action === "check" || action === "uncheck") {
+        if (value === undefined || value.trim().length === 0) {
+          throw new CliError(
+            `Usage: memo-log ticket ${id} ${action} <item-id|index>`,
+            ExitCode.ConfigError,
+          );
+        }
+        const result = markChecklistItem({
+          rootDir: loadedConfig.rootDir,
+          ticketId: id,
+          item: value,
+          status: action === "check" ? "done" : "pending",
+        });
+        if (options.json === true) {
+          process.stdout.write(`${JSON.stringify(result)}\n`);
+          return;
+        }
+        console.log(
+          result.changed
+            ? `${id}: ${result.item.id} → ${result.item.status}`
+            : `${id}: ${result.item.id} already ${result.item.status}`,
+        );
+        return;
+      }
+
+      if (ticketAction === undefined) {
+        const ticket = loadTicket(loadedConfig.rootDir, id);
+        if (!ticket) {
+          throw new CliError(`Ticket not found: ${id}`, ExitCode.ConfigError);
+        }
+        process.stdout.write(`${JSON.stringify(ticket, null, 2)}\n`);
+        return;
+      }
+
+      if (ticketAction === "block" && (value === undefined || value.trim().length === 0)) {
+        throw new CliError(
+          `Blocking requires a reason: memo-log ticket ${id} block "reason"`,
+          ExitCode.ConfigError,
+        );
+      }
+
+      const result = transitionTicket({
+        rootDir: loadedConfig.rootDir,
+        ticketId: id,
+        action: ticketAction,
+        ...(ticketAction === "block" && value !== undefined ? { reason: value } : {}),
+      });
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+        return;
+      }
+      console.log(`${id}: ${result.previousState} → ${result.ticket.state}`);
+      if (result.ticket.blockedReason !== undefined) {
+        console.log(`Blocked reason: ${result.ticket.blockedReason}`);
+      }
+    });
+
+  program
+    .command("inbox")
+    .argument("[targetDir]", "Directory containing .memo-log/tickets", ".")
+    .description("Review tickets awaiting acceptance (keyboard-first)")
+    .option("--state <state>", "open, needs_review, done, or blocked")
+    .option("--category <category>", "Filter by change category")
+    .option("--limit <n>", "Maximum results")
+    .option("--interactive", "Force the keyboard menu")
+    .option("--json", "Machine-readable output")
+    .option("-q, --quiet", "Suppress human output")
+    .action(async (targetDir: string, options: {
+      state?: string;
+      category?: string;
+      limit?: string;
+      interactive?: boolean;
+      json?: boolean;
+      quiet?: boolean;
+    }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const {
+        parseCategoryFilter,
+        parseTicketStateFilter,
+      } = await import("./query.js");
+      const { runInboxCommand } = await import("./inbox.js");
+      const exitCode = await runInboxCommand({
+        rootDir: loadedConfig.rootDir,
+        state: parseTicketStateFilter(options.state),
+        category: parseCategoryFilter(options.category),
+        limit: options.limit !== undefined
+          ? parsePositiveInteger(options.limit, "--limit")
+          : undefined,
+        interactive: options.interactive === true,
+        json: options.json,
+        quiet: options.quiet,
+      });
+      if (exitCode !== 0) {
+        throw new CliError("Inbox command failed.", exitCode);
+      }
+    });
+
+  program
+    .command("compliance")
+    .argument("[targetDir]", "Directory to inspect", ".")
+    .description("Report documentation coverage across critical paths")
+    .option("--json", "Machine-readable output")
+    .option("--min-coverage <ratio>", "Fail (exit 5) below this 0..1 ratio")
+    .option("-q, --quiet", "Suppress human output")
+    .action(async (targetDir: string, options: {
+      json?: boolean;
+      minCoverage?: string;
+      quiet?: boolean;
+    }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const { collectStructuralScan } = await import("../engine/scan.js");
+      const { evaluateCompliance, renderCompliance } = await import("../engine/docsCheck.js");
+
+      const config = loadedConfig.config;
+      const scan = await collectStructuralScan(
+        loadedConfig.rootDir,
+        {
+          timeoutMs: config.timeoutMs,
+          maxDepth: config.maxDepth,
+          maxFileSizeBytes: config.maxFileSizeBytes,
+          excludes: [...config.exclude],
+        },
+        { filter: config.filter, trackTypes: config.trackTypes },
+      );
+      const result = evaluateCompliance(scan.extracts, {
+        criticalPaths: config.docs.criticalPaths,
+        requireDocComments: config.docs.requireDocComments,
+      });
+
+      let minimum: number | undefined;
+      if (options.minCoverage !== undefined) {
+        const parsed = Number(options.minCoverage);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+          throw new CliError("--min-coverage must be a number between 0 and 1.", ExitCode.ConfigError);
+        }
+        minimum = parsed;
+      }
+
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+      } else if (options.quiet !== true) {
+        process.stdout.write(`${renderCompliance(result)}\n`);
+      }
+
+      if (minimum !== undefined && result.coverage < minimum) {
+        throw new CliError(
+          `Documentation coverage ${(result.coverage * 100).toFixed(2)}% is below --min-coverage ${(minimum * 100).toFixed(2)}%.`,
+          ExitCode.DocsCheckFailed,
+        );
+      }
+    });
+
+  session
+    .command("detect")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .description("Detect local AI tool markers (no network, no log reading)")
+    .action(async (options: { dir: string; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { detectAiTools } = await import("../engine/sessionDetection.js");
+      const { loadCurrentSession } = await import("../engine/sessions.js");
+      const tools = detectAiTools(loadedConfig.rootDir);
+      const session = loadCurrentSession(loadedConfig.rootDir);
+      const payload = {
+        kind: "memo-log-session-detect",
+        schema: 1,
+        tools,
+        session,
+      };
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(payload)}\n`);
+        return;
+      }
+      if (tools.length === 0) {
+        console.log("No AI tool markers detected. Manual sessions still work.");
+        return;
+      }
+      console.log(`Detected ${tools.length} AI tool marker(s):`);
+      for (const tool of tools) {
+        console.log(`- ${tool.name} (${tool.id}): ${tool.evidence.join(", ")}`);
+        console.log(`  hooks: ${tool.hookSupport === "documented" ? "documented" : "none"} — ${tool.notes}`);
+      }
+      if (session) {
+        console.log(`Current session: ${session.id} [${session.status}]`);
+      }
+    });
+
+  session
+    .command("auto")
+    .argument("[label]", "Optional session label")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .description("Start a session only when an AI tool marker exists")
+    .action(async (label: string | undefined, options: { dir: string; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { runAutoSession } = await import("../engine/sessionDetection.js");
+      const result = runAutoSession({
+        rootDir: loadedConfig.rootDir,
+        ...(label !== undefined ? { label } : {}),
+      });
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+        return;
+      }
+      if (result.reason === "started" && result.session) {
+        console.log(`Session started: ${result.session.id} (${result.session.label ?? "auto"})`);
+        return;
+      }
+      if (result.reason === "active-session" && result.session) {
+        console.log(`Session already active: ${result.session.id}`);
+        return;
+      }
+      console.log("No AI tool markers detected; no session started. Use `memo-log session start` manually.");
+    });
+
+  session
+    .command("hooks")
+    .argument("[tool]", "claude-code, opencode, cursor, or github-copilot", "claude-code")
+    .option("--json", "Machine-readable output")
+    .description("Print opt-in hook snippets (never writes files)")
+    .action(async (tool: string, options: { json?: boolean }) => {
+      const { getHookSnippet } = await import("../engine/sessionDetection.js");
+      const snippet = getHookSnippet(tool);
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(snippet)}\n`);
+        return;
+      }
+      console.log(`Tool: ${snippet.tool}`);
+      console.log(`File: ${snippet.file}`);
+      console.log(`Notes: ${snippet.notes}`);
+      console.log("");
+      console.log(snippet.snippet);
+    });
+
+  program
+    .command("export")
+    .argument("[format]", "github or markdown", "github")
+    .argument("[targetDir]", "Directory containing .memo-log/tickets", ".")
+    .description("Write one-way ticket exports (no network)")
+    .option("--state <state>", "open, needs_review, done, or blocked")
+    .option("--category <category>", "Filter by change category")
+    .option("--out <path>", "Output directory (github) or file (markdown)")
+    .option("--json", "Machine-readable output")
+    .option("-q, --quiet", "Suppress human output")
+    .action(async (format: string, targetDir: string, options: {
+      state?: string;
+      category?: string;
+      out?: string;
+      json?: boolean;
+      quiet?: boolean;
+    }) => {
+      if (format !== "github" && format !== "markdown") {
+        throw new CliError("export format must be `github` or `markdown`.", ExitCode.ConfigError);
+      }
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const { parseCategoryFilter, parseTicketStateFilter } = await import("./query.js");
+      const {
+        renderGithubExport,
+        writeGithubExport,
+        writeMarkdownExport,
+      } = await import("../engine/ticketExport.js");
+
+      const exportOptions = {
+        rootDir: loadedConfig.rootDir,
+        state: parseTicketStateFilter(options.state),
+        category: parseCategoryFilter(options.category),
+        ...(options.out !== undefined ? { outDir: options.out } : {}),
+      };
+
+      if (format === "markdown") {
+        const path = writeMarkdownExport(exportOptions);
+        if (options.json === true) {
+          process.stdout.write(`${JSON.stringify({ kind: "memo-log-markdown-export", schema: 1, path })}\n`);
+        } else if (options.quiet !== true) {
+          console.log(`Ticket export: ${path}`);
+        }
+        return;
+      }
+
+      const result = writeGithubExport(exportOptions);
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify({ kind: "memo-log-github-export", schema: 1, ...result })}\n`);
+        return;
+      }
+      if (options.quiet !== true) {
+        process.stdout.write(`${renderGithubExport(result)}\n`);
+      }
+    });
+
+  program
+    .command("compact")
+    .argument("[targetDir]", "Directory containing .memo-log/tickets", ".")
+    .description("Archive low-significance done tickets without deleting them")
+    .option(
+      "--keep-recent <n>",
+      "Always keep the N newest tickets",
+      "10",
+    )
+    .option(
+      "--min-significance <level>",
+      "low, medium, or high (minimum impact to keep)",
+      "medium",
+    )
+    .option("--dry-run", "Show the archive plan without moving files")
+    .option("--json", "Machine-readable output")
+    .option("-q, --quiet", "Suppress human output")
+    .action(async (targetDir: string, options: {
+      keepRecent: string;
+      minSignificance: string;
+      dryRun?: boolean;
+      json?: boolean;
+      quiet?: boolean;
+    }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir });
+      const {
+        parseCompactSignificance,
+        renderCompact,
+        runCompact,
+      } = await import("./compact.js");
+
+      const result = runCompact({
+        rootDir: loadedConfig.rootDir,
+        keepRecent: parseNonNegativeInteger(options.keepRecent, "--keep-recent"),
+        minSignificance: parseCompactSignificance(options.minSignificance),
+        dryRun: options.dryRun === true,
+      });
+
+      if (options.json === true) {
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+        return;
+      }
+      if (options.quiet !== true) {
+        process.stdout.write(`${renderCompact(result)}\n`);
+      }
+    });
+
+  program
+    .command("mcp")
+    .description("Run the MCP server (stdio by default; opt-in Streamable HTTP)")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--allow-writes", "Expose mark_checklist_item (explicit human action only)")
+    .addOption(
+      new Option("--transport <kind>", "MCP transport")
+        .choices(["stdio", "http"])
+        .default("stdio"),
+    )
+    .option("--host <host>", "HTTP bind host (loopback by default)", "127.0.0.1")
+    .option("--port <n>", "HTTP port", "7331")
+    .option(
+      "--token <token>",
+      "Bearer token (required for non-loopback HTTP; or MEMOLOG_MCP_TOKEN)",
+    )
+    .option(
+      "--allow-origin <origins>",
+      "Comma-separated extra Origin values allowed by HTTP",
+    )
+    .action(async (options: {
+      dir: string;
+      allowWrites?: boolean;
+      transport: "stdio" | "http";
+      host: string;
+      port: string;
+      token?: string;
+      allowOrigin?: string;
+    }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+
+      if (options.transport === "stdio") {
+        const { runMcpServer } = await import("../mcp/server.js");
+        await runMcpServer({
+          rootDir: loadedConfig.rootDir,
+          input: process.stdin,
+          output: process.stdout,
+          allowWrites: options.allowWrites === true,
+        });
+        return;
+      }
+
+      const { startMcpHttpServer } = await import("../mcp/http.js");
+      const token = options.token ?? process.env["MEMOLOG_MCP_TOKEN"];
+      const allowedOrigins = (options.allowOrigin ?? "")
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter((origin) => origin.length > 0);
+
+      const handle = await startMcpHttpServer({
+        rootDir: loadedConfig.rootDir,
+        host: options.host,
+        port: parsePositiveInteger(options.port, "--port"),
+        allowWrites: options.allowWrites === true,
+        ...(token !== undefined && token.length > 0 ? { token } : {}),
+        ...(allowedOrigins.length > 0 ? { allowedOrigins } : {}),
+      });
+
+      // Protocol traffic never touches stdout in HTTP mode, so a single
+      // readiness line on stderr is safe and useful for operators.
+      console.error(`MCP Streamable HTTP listening on ${handle.url}`);
+      if (token === undefined || token.length === 0) {
+        console.error("Auth: none (loopback only).");
+      } else {
+        console.error("Auth: bearer token required.");
+      }
+
+      const shutdown = async (): Promise<void> => {
+        try {
+          await handle.close();
+        } finally {
+          process.exit(0);
+        }
+      };
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      await new Promise<void>(() => {});
     });
 
   return program;
@@ -396,7 +1199,10 @@ async function runRuntimeInference(
   console.log(`Runtime inference written to: ${outPath}`);
 }
 
-async function runAgentConflictDetection(targetDir: string, quiet: boolean): Promise<void> {
+async function runAgentConflictDetection(
+  targetDir: string,
+  quiet: boolean,
+): Promise<ConflictReport | null> {
   const path = await import("node:path");
   const { runAgentUiWorkflow } = await import("../engine/agentUi.js");
 
@@ -409,7 +1215,7 @@ async function runAgentConflictDetection(targetDir: string, quiet: boolean): Pro
     }
     if (!result.previousSnapshotFound) {
       console.log("Agent UI baseline snapshot created. Re-run with --agent-ui after the next scan to detect conflicts.");
-      return;
+      return result.report;
     }
     console.log(`Conflict report written to: ${result.reportPath}`);
     if (result.report === null) {
@@ -420,6 +1226,8 @@ async function runAgentConflictDetection(targetDir: string, quiet: boolean): Pro
       console.log("No conflicts detected.");
     }
   }
+
+  return result.report;
 }
 
 // Entry point for running the CLI
