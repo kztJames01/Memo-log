@@ -1,0 +1,25 @@
+[package]
+name = "memolog-core"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic analysis hot path for memo-log (walk, hash, structural diff, ranking)"
+license = "MIT"
+
+[lib]
+name = "memolog_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "memolog-core"
+path = "src/main.rs"
+
+[dependencies]
+rayon = "1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+walkdir = "2.5"
+
+[profile.release]
+lto = true
+codegen-units = 1
