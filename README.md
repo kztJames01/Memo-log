@@ -1,289 +1,189 @@
 # memo-log
 
-A **zero-token, static-analysis CLI** that acts as a **post-execution alignment layer** for AI-written code. It scans what actually exists on disk, generates deterministic dual-audience memory (`MEMO_LOG.md` + `MEMO_LOG.json`), and anchors every claim to source references.
+Deterministic, zero-token project memory for AI-written code.
 
-## Why?
+`memo-log` scans what is actually on disk, writes `MEMO_LOG.md` +
+`MEMO_LOG.json`, and anchors every claim to a `[file:line]` reference. No LLM, no
+network, no generated intent.
 
-AI coding tools generate code fast, but most people don't verify what was written. `memo-log` reads your codebase deterministically — no LLM calls, no tokens, no guessing — and produces a structured memory file that both developers and non-technical stakeholders can understand.
+## Quick start
 
-## Install
+```bash
+npx memo-log scan .
+```
+
+That is the whole happy path. You get:
+
+- `MEMO_LOG.md` — a dual-audience snapshot (executive brief + engineering ledger)
+- `MEMO_LOG.json` — the same facts, schema-validated for tools
+- `.memo-log/state.json` — hashes and fingerprints for the next diff
+
+Install it globally if you use it often:
 
 ```bash
 npm install -g memo-log
+memo-log scan .
 ```
 
-Or use without installing:
+Optional config lives in `.memolog.json`; create it with `memo-log init .`.
+
+## Why
+
+AI tools write code faster than anyone can review it. `memo-log` is a
+post-execution alignment layer: it reads the tree deterministically and produces
+a structured record that both developers and non-technical stakeholders can
+check. Nothing is inferred from prose or a model.
+
+## Non-negotiable principles
+
+1. **Zero external calls in the core.** No HTTP, no LLM, no cloud API.
+2. **Reference-only summaries.** Every bullet carries `[file:line]` or
+   `[file:line:col]`. Unverifiable claims are dropped.
+3. **Deterministic output.** Rule-based templates only. Same input → same output.
+4. **Hash-verified state and atomic writes.** Interrupted runs never leave
+   half-written files.
+5. **Fail fast.** Never guess a path, a reference, or an intent.
+6. **Explicit opt-ins.** MCP writes, hooks, exports, and `scanOnSave` all require
+   a human action.
+7. **Cross-OS path safety.** Traversal, null bytes, and symlink escapes are
+   rejected.
+
+## What's new
+
+- **Session tickets** — `session start` / `session end` turns a work session into
+  a deterministic ticket with a mechanically derived checklist.
+- **Keyboard inbox** — `memo-log inbox` reviews and accepts tickets without a
+  mouse.
+- **MCP server** — `memo-log mcp` exposes local, read-mostly tools to Claude Code,
+  Cursor, and OpenCode over stdio, with opt-in Streamable HTTP for remote access.
+- **Context packs** — `scan --export-context` ranks, deduplicates, and
+  LongContextReorders facts under a configurable 1M-token ceiling.
+- **Compact** — `memo-log compact` archives low-significance done tickets
+  without deleting them.
+- **Structural query** — `memo-log query --structural` merges recent changes,
+  category matches, and dependency neighbors.
+- **Compliance report** — `memo-log compliance` reports whole-tree documentation
+  coverage on critical paths.
+- **One-way export** — `memo-log export github` writes issue drafts and a
+  `gh-commands.sh`; memo-log never runs it or touches the network.
+
+## Core commands
+
+| Command | What it does |
+|---------|--------------|
+| `memo-log init [dir]` | Write a default `.memolog.json` |
+| `memo-log scan [dir]` | Generate `MEMO_LOG.md` / `MEMO_LOG.json` |
+| `memo-log session start <label>` | Snapshot a baseline |
+| `memo-log session end` | Rescan, diff, write a ticket |
+| `memo-log tickets [dir] --recent` | List tickets |
+| `memo-log inbox` | Keyboard review of open tickets |
+| `memo-log ticket <id> accept\|done\|block "reason"\|reopen` | Move a ticket |
+| `memo-log query [dir] --category auth` | Ranked, reference-anchored slice |
+| `memo-log query [dir] --structural --file src/auth/login.ts` | Merge recent changes, category, and dependency neighbors |
+| `memo-log compact [dir] --dry-run` | Archive low-significance done tickets (no deletion) |
+| `memo-log compliance [dir]` | Documentation coverage report |
+| `memo-log export github [dir]` | Write GitHub issue drafts (no network) |
+| `memo-log mcp -C <dir>` | MCP server over stdio (HTTP opt-in) |
+
+### Sessions and tickets
 
 ```bash
-npx memo-log scan ./my-project
+memo-log session start "auth refactor" -C ./my-project
+# ... edit code ...
+memo-log session end -C ./my-project
+memo-log inbox -C ./my-project
 ```
 
-### VS Code / Cursor Extension
+`session end` rescans, diffs against the baseline, and writes
+`.memo-log/tickets/<id>.json` plus `<id>.md`. Checklist items are scan facts with
+`[file:line]` references. States are human-owned:
 
-Install `kaungzawthant.memo-log-vscode` from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=kaungzawthant.memo-log-vscode) or [Open VSX](https://open-vsx.org/extension/kaungzawthant/memo-log-vscode).
-
-Set `memo-log.enabled` to `true` in workspace settings to activate.
-
-## CLI
-
-### `init`
-
-Create default config in a project directory:
-
-```bash
-memo-log init ./my-project
+```text
+open → needs_review → done
+         ↘ blocked (reason required) ↗
 ```
 
-Creates `.memolog.json` with default settings:
+Every transition appends a timestamped event with actor `human` to the ticket.
+See [docs/TICKETS.md](docs/TICKETS.md) for the schema, keyboard map, and MCP
+setup.
+
+### MCP server
 
 ```json
 {
-  "languages": ["ts", "tsx", "js", "jsx", "mjs", "cjs"],
-  "exclude": [".git", "node_modules", "dist", "build", ".memo-log"],
-  "output": { "markdown": "MEMO_LOG.md", "json": "MEMO_LOG.json" },
-  "maxDepth": 20,
-  "timeoutMs": 30000,
-  "maxFileSizeBytes": 2097152,
-  "mode": "dual",
-  "filter": "logic",
-  "trackTypes": false
+  "mcpServers": {
+    "memo-log": {
+      "command": "npx",
+      "args": ["memo-log", "mcp", "-C", "/absolute/path/to/project"]
+    }
+  }
 }
 ```
 
-### `scan`
+Works in Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), and OpenCode
+(`opencode.json`). Tools: `list_recent_tickets`, `get_ticket`, `query_context`,
+`get_session_summary`, `mark_checklist_item`. Only the last one writes, and only
+when explicitly called. Responses are deterministic and reference-anchored.
+
+stdio is the default and makes no outbound calls. For remote or multi-client
+access, `--transport http` serves the standard Streamable HTTP endpoint at
+`POST /mcp`, binds `127.0.0.1` by default, validates `Origin`, and requires a
+bearer token before binding a non-loopback host:
 
 ```bash
-memo-log scan [dir]
+memo-log mcp -C . --transport http --port 7331
+MEMOLOG_MCP_TOKEN="$(openssl rand -hex 32)" memo-log mcp -C . --transport http --host 0.0.0.0
 ```
 
-Defaults: `--mode dual --format both`. Most people never need more than this.
+See [docs/TICKETS.md](docs/TICKETS.md) for session headers and client setup.
 
-**Happy path** (`memo-log scan --help`):
+The `/memo` command and `memo-log` skill in this repo teach an agent to browse
+tickets and pull context without a model call for the browse step.
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `-m, --mode` | `dual` | `dual`, `tech`, `simple`, `brief` |
-| `-f, --format` | `both` | `both`, `md`, `json` |
-| `-w, --watch` | off | Live rescan; prompts once to allow watching |
-| `-q, --quiet` | off | Suppress warnings (CI) |
+## VS Code / Cursor extension
 
-**Power user** (`memo-log scan --help-advanced`): `-o/--out`, `-c/--config`, `--include-agent-notes`, `--filter`
+Install `kaungzawthant.memo-log-vscode` from the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=kaungzawthant.memo-log-vscode)
+or [Open VSX](https://open-vsx.org/extension/kaungzawthant/memo-log-vscode).
+Enable it with `memo-log.enabled = true`.
 
-**Experimental** (`memo-log scan --help-experimental`): `--infer-runtime`, `--agent-ui`, `--export-context` (writes `MEMO_LOG_CONTEXT.json` for LLM paste)
+- AI Memory tree and Tickets tree
+- `[Memory]` and `[Ticket]` code lenses
+- `ctrl+alt+m` scan, `ctrl+alt+o` open memory, `ctrl+alt+e` export context,
+  `ctrl+alt+s` list tickets, `ctrl+alt+t` open ticket, `ctrl+alt+r` related
+  ticket, `ctrl+alt+c` copy AI context
+- Read-only, trusted-workspace only, no network, no eval
 
-Engine knobs are **not** flags. Put them in `.memolog.json`: `maxDepth`, `timeoutMs`, `maxFileSizeBytes`, `trackTypes`.
+## Security
 
-**Mode descriptions:**
+- Core makes no outbound network calls. The only network API is the opt-in
+  inbound MCP HTTP listener; `npm run release:check` fails if any outbound API
+  appears.
+- Paths are checked against traversal, null bytes, and symlink escapes.
+- Files over the configured size limit are skipped with a warning.
+- The VS Code extension only allow-lists `scan` and `audit` and passes arguments
+  as arrays (`shell: false`).
+- `memo-log export` writes files; it never executes them.
 
-- **`tech`** — Engineering Ledger only (function signatures, export references)
-- **`simple`** — Executive Brief only (plain-English descriptions)
-- **`dual`** — Both sections (default)
-- **`brief`** — Condensed stakeholder summary
+Full threat table and guarantees: [ADVANCED.md](ADVANCED.md#security-model).
 
-### `commits`
+## IDE compatibility
 
-Generate conventional commit suggestions grouped by semantic scope:
+AI coding tools index workspace `.md` / `.json` files. Drop `MEMO_LOG.md` and
+`MEMO_LOG.json` in your project root and they auto-read it. For a smaller,
+ranked payload use `--export-context` (see [ADVANCED.md](ADVANCED.md)).
 
-```bash
-memo-log commits ./my-project [options]
-```
+## Advanced usage
 
-| Option | Description |
-|--------|-------------|
-| `--dry-run` | Print commit commands without executing (default behavior) |
-| `--apply` | Execute `git commit` for each group |
-
-Commit scope mapping:
-
-| Path pattern | Scope | Type |
-|-------------|-------|------|
-| `src/auth/**` | `auth` | `feat` / `fix` |
-| `src/api/**` | `api` | `feat` / `fix` |
-| `src/components/**` | `components` | `feat` / `fix` |
-| `*.css / *.scss` | `styles` | `style` |
-| `*.test.*` | `test` | `test` |
-| `package.json / *.config.*` | `chore` | `chore` |
-
-## Output
-
-### `MEMO_LOG.md` (Human-readable)
-
-```markdown
-# AI Memory Snapshot
-
-_Last generated: 1970-01-01T00:00:00.000Z_
-
-## Impact Summary
-- **Files analyzed:** 12
-- **Modules documented:** 18
-- **Languages detected:** ts, tsx
-
-## Executive Brief (Non-Technical)
-### 🔐 Authentication & Security
-- User login & security checks: login user [src/auth/login.ts:1:0]
-
-## Engineering Ledger (Technical)
-### 🔐 AUTH (1)
-- Authentication & session middleware: `loginUser` [src/auth/login.ts:1:0]
-
-## 📅 Recent Changes
-### 🔐 Authentication & Security
-- 🔄 **Modified:** `src/auth/login.ts` [changed]
-```
-
-### `MEMO_LOG.json` (Machine-readable)
-
-Schema-validated (Zod) snapshot with version, entries, warnings, and metadata.
-
-### `.memo-log/state.json` (Internal state)
-
-SHA-256 hashes + structural fingerprints for diff/realignment on subsequent scans.
-
-## State & Diff Engine
-
-On each `scan`, `memo-log`:
-
-1. Loads previous state from `.memo-log/state.json`
-2. Scans current code and computes hashes + fingerprints
-3. Classifies every file as `ADDED`, `MODIFIED`, `REMOVED`, or `UNTOUCHED`
-4. Appends `📅 Recent Changes` section to markdown (when previous state exists)
-5. Warns about stale references (entries pointing to deleted files)
-6. Writes updated state atomically
-
-## Security Model
-
-| Threat | Mitigation |
-|--------|-----------|
-| Path traversal (`../escape`) | Rejected at walker + pathGuards layer |
-| Symlink escape | `realpath` resolution + root containment check |
-| File size bomb | >2MB files skipped with warning |
-| Regex DoS | Per-line length cap (16KB), content size limit (512KB) |
-| TOCTOU race | Pre/post stat size comparison during read |
-| Null byte injection | Rejected in path normalization |
-| Dynamic code execution | No `eval`, `exec`, `vm`, or dynamic `import()` outside plugin loader |
-
-## Anti-Hallucination Guarantees
-
-1. **Zero external calls** — No HTTP, no LLM, no cloud API. Pure local execution.
-2. **Reference requirement** — Every summary bullet includes `[file:line]` or `[file:line:col]`. Unverifiable claims are dropped.
-3. **Deterministic templates** — Summaries use rule-based conditionals only. No generative language.
-4. **Schema validation** — `MEMO_LOG.json` validated against Zod schema. Invalid → CLI exits with error.
-5. **Hash-verified state** — `.memo-log/state.json` uses SHA-256 + structural fingerprints for diff.
-6. **Fail-fast on ambiguity** — If AST parse fails, falls back to regex. Never guesses intent.
-7. **Open audit trail** — All logic is deterministic. Run `memo-log scan` twice on same code → identical output.
-
-## Phase 3: VS Code Extension (v2)
-
-The `packages/vscode-extension/` directory contains a native VS Code extension that exposes AI Memory directly in the IDE.
-
-**Security model:**
-- Read-only — the extension never writes to your source files
-- Disabled by default in untrusted workspaces (controlled by VS Code's `capabilities.untrustedWorkspaces`)
-- No network calls, no `eval`, no `new Function`, no dynamic imports
-- CLI execution via `execa` with argument arrays (no shell interpolation), whitelisted to `scan` and `audit` only
-- All file reads go through VS Code's sandboxed `workspace.fs` API
-
-**Features:**
-| Feature | Description |
-|---------|-------------|
-| AI Memory sidebar | Reads `MEMO_LOG.md` from workspace root — never writes |
-| Code lens | `[Memory]` label on exported functions/classes; hover shows tech + simple summary |
-| Command palette | `memo-log: Scan Now` — runs CLI, shows output in panel |
-| Status bar | Shows last scan time, file count, warnings |
-
-**Opt-in:** Enable via workspace settings (`memo-log.enabled = true`). Prompts on first activation.
-
-## Phase 4: Runtime Inference + Multi-Agent UI (v2, opt-in)
-
-### `--infer-runtime` flag (static only, no execution)
-
-```bash
-memo-log scan ./my-project --infer-runtime
-```
-
-Performs AST-only analysis (same-file scope) and writes `MEMO_LOG_INFERENCE.md`:
-- **Call graph** — which functions call which, within the same file
-- **API endpoint mapping** — extracts route definitions (`app.get(...)`, `@Get(...)`)
-- **Data flow hints** — tracks input params through variable assignments to output
-- **Safety**: files containing `eval`, `new Function`, or `import()` emit `WARN: DYNAMIC_CODE_SKIPPED` and are skipped entirely. No code is ever executed.
-
-### `--agent-ui` flag (multi-agent conflict detection)
-
-```bash
-memo-log scan ./my-project --agent-ui
-```
-
-Compares current parse results against the previous scan stored in `.memo-log/state.json` and writes `MEMO_LOG_CONFLICTS.md`:
-- **HIGH** — same export name, different signature (coordinate before merge)
-- **MEDIUM** — same export, different line number (likely safe reorder)
-- Includes deterministic resolution suggestions grouped by file
-- Report is SHA-256 hash-signed for audit integrity
-
-### `audit` command
-
-```bash
-memo-log audit [targetDir] [--format json|text] [--out <path>]
-```
-
-Exports a Zod-validated, SHA-256 hash-signed audit trail from `.memo-log/` state files.
-
-```bash
-# Export to stdout
-memo-log audit ./my-project --format json
-
-# Export to file
-memo-log audit ./my-project --format json --out audit.json
-
-# Determinism check
-memo-log audit . --out audit1.json && memo-log audit . --out audit2.json
-diff audit1.json audit2.json  # events array should be identical
-```
-
-## IDE Compatibility
-
-All AI coding tools index workspace `.md`/`.json` files. Drop `MEMO_LOG.md` and `MEMO_LOG.json` in your project root — they auto-read it.
-
-## Configuration
-
-Create `.memolog.json` in your project root (or run `memo-log init`):
-
-```json
-{
-  "languages": ["ts", "tsx", "js", "jsx"],
-  "exclude": [".git", "node_modules", "dist", "build", ".memo-log"],
-  "output": {
-    "markdown": "MEMO_LOG.md",
-    "json": "MEMO_LOG.json"
-  },
-  "maxDepth": 20,
-  "timeoutMs": 30000,
-  "maxFileSizeBytes": 2097152,
-  "mode": "dual",
-  "filter": "logic",
-  "trackTypes": false
-}
-```
-
-## Local development (this repo)
-
-Source lives in `src/`; the CLI binary runs from `dist/`. After pulling changes, rebuild before using `npx memo-log`:
-
-```bash
-npm install          # runs prepare → npm run build
-npm run build        # if you skipped install or changed src/
-npx memo-log scan . --watch
-```
-
-Run from TypeScript without building:
-
-```bash
-npm run dev -- scan . --watch
-```
+Power-user flags, selective context, dependency graphs, docs scaffolds, runtime
+inference, the full config schema, the Rust hot path, and local development are
+in [ADVANCED.md](ADVANCED.md).
 
 ## Requirements
 
 - Node.js >= 20.0.0
-- Git (for `commits` command only)
+- Git (for the `commits` command only)
+- Rust toolchain (optional; only to build the analysis core)
 
 ## License
 
