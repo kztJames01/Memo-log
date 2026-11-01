@@ -23,5 +23,6 @@
     "scripts/**/*.ts",
     "tsup.config.ts",
     "vitest.config.ts"
-  ]
+  ],
+  "exclude": ["test/fixtures/**"]
 }

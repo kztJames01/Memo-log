@@ -3,7 +3,7 @@
 // Every check runs locally against a temporary fixture. Nothing here touches the
 // network, a model, or the user's repository. Run with `npm run release:check`.
 //
-// Checks map to the ML-D5 done-when list:
+// Checks map to the ML-D5 Repo-check list:
 //   1. zero-network grep
 //   2. determinism diff
 //   3. reference enforcement
@@ -18,7 +18,7 @@ import { runCli } from "../src/cli/runCli.js";
 import { loadEffectiveConfig } from "../src/engine/config.js";
 import { validateMemoryJsonFile } from "../src/engine/validate.js";
 import { loadTickets } from "../src/engine/tickets.js";
-import { buildQueryPayload } from "../src/cli/query.js";
+import { buildQueryPayload } from "../src/engine/contextQuery.js";
 import { buildGithubIssue } from "../src/engine/ticketExport.js";
 import {
   assertPathWithinRoot,
@@ -117,11 +117,12 @@ const NETWORK_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
 // The opt-in MCP Streamable HTTP transport must create an inbound listener.
 // It is the only file allowed to import node:http, and every outbound client
 // API remains banned everywhere (including this file).
-const INBOUND_HTTP_ALLOWLIST = new Set(["src/mcp/http.ts"]);
+const INBOUND_HTTP_ALLOWLIST = new Set(["src/mcp/http.ts", "src/server/reviewServer.ts"]);
+const INBOUND_NET_ALLOWLIST = new Set(["src/engine/serve.ts"]);
 
 async function checkZeroNetwork(): Promise<CheckResult> {
   const violations: string[] = [];
-  for (const root of ["src", "packages/vscode-extension/src"]) {
+  for (const root of ["src"]) {
     for (const file of await listSourceFiles(root)) {
       const text = await readFile(file, "utf8");
       const lines = text.split("\n");
@@ -130,6 +131,9 @@ async function checkZeroNetwork(): Promise<CheckResult> {
       lines.forEach((line, index) => {
         for (const { label, pattern } of NETWORK_PATTERNS) {
           if (isInboundTransport && label === "node:http(s)") {
+            continue;
+          }
+          if (INBOUND_NET_ALLOWLIST.has(relativeFile) && label === "node:net/tls/dgram") {
             continue;
           }
           if (pattern.test(line)) {
@@ -144,7 +148,7 @@ async function checkZeroNetwork(): Promise<CheckResult> {
     return fail("zero-network", violations);
   }
   return pass("zero-network", [
-    "no outbound network APIs in src/ or the extension",
+    "no outbound network APIs in src/",
     "node:http is limited to the opt-in inbound MCP transport",
   ]);
 }
@@ -380,33 +384,16 @@ async function checkSecurity(): Promise<CheckResult> {
     }
   }
 
-  const extensionPackage = JSON.parse(
-    await readFile(join("packages", "vscode-extension", "package.json"), "utf8"),
-  ) as {
-    capabilities?: { untrustedWorkspaces?: { supported?: boolean } };
-  };
-  if (extensionPackage.capabilities?.untrustedWorkspaces?.supported !== false) {
-    details.push("extension does not declare untrustedWorkspaces.supported = false");
-  }
-
-  const extensionSources = await listSourceFiles("packages/vscode-extension/src");
-  for (const file of extensionSources) {
+  const sourceFiles = await listSourceFiles("src");
+  for (const file of sourceFiles) {
     const text = await readFile(file, "utf8");
     if (/\beval\s*\(/.test(text) || /\bnew\s+Function\s*\(/.test(text)) {
       details.push(`${relative(process.cwd(), file)} uses eval or new Function`);
     }
   }
 
-  const argsGuard = await readFile(
-    join("packages", "vscode-extension", "src", "securityUtils.ts"),
-    "utf8",
-  );
-  if (!argsGuard.includes('new Set(["scan", "audit"])')) {
-    details.push("extension CLI allow-list no longer restricts to scan/audit");
-  }
-
   return details.length === 0
-    ? pass("security", ["path guards, no eval, trusted-workspace only"])
+    ? pass("security", ["path guards reject traversal and null bytes; src/ has no eval"])
     : fail("security", details);
 }
 

@@ -1,11 +1,11 @@
 {
   "name": "memo-log",
   "version": "1.0.2",
-  "description": "Deterministic zero-token code memory generator",
+  "description": "Local MCP server and interactive CLI for reference-anchored, deterministic project tickets",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.13.0"
   },
   "bin": {
     "memo-log": "dist/index.js"
@@ -19,7 +19,6 @@
     "README.md",
     "ADVANCED.md",
     "RELEASE.md",
-    "docs/**/*.md",
     "rust/Cargo.toml",
     "rust/Cargo.lock",
     "rust/src/**/*.rs"
@@ -34,22 +33,22 @@
     "rust:build": "cargo build --release --manifest-path rust/Cargo.toml",
     "rust:test": "cargo test --manifest-path rust/Cargo.toml",
     "benchmark:rust": "tsx scripts/benchmark-rust.ts",
+    "benchmark:index": "tsx scripts/benchmark-index.ts",
+    "parity:update": "tsx scripts/update-index-parity.ts",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build",
     "release:check": "tsx scripts/release-check.ts"
   },
   "keywords": [
-    "cli",
-    "memory",
-    "ast",
-    "developer-tools",
-    "ai-coding",
-    "code-review",
-    "static-analysis",
-    "anti-hallucination",
+    "mcp",
+    "interactive-cli",
+    "tickets",
     "deterministic",
-    "zero-token",
-    "code-memory-generator",
+    "reference-anchored",
+    "cli",
+    "ai-coding",
+    "code-memory",
+    "static-analysis",
     "memo-log"
   ],
   "dependencies": {

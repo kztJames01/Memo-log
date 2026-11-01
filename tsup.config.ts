@@ -6,7 +6,8 @@ export default defineConfig({
   format: ["esm"],
   dts: true,
   sourcemap: true,
-  target: "node20",
+  target: "node22",
+  external: ["node:sqlite"],
   shims: false,
   banner: {
     js: "#!/usr/bin/env node",

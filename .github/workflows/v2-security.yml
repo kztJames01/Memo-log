@@ -22,9 +22,9 @@ jobs:
 
       - name: Scan for forbidden patterns (network/LLM)
         run: |
-          echo "Checking for network/LLM patterns in src/ and packages/vscode-extension/src/..."
+          echo "Checking for network/LLM patterns in src/..."
           FAIL=0
-          TARGETS="src packages/vscode-extension/src"
+          TARGETS="src"
 
           check() {
             local LABEL="$1"
@@ -47,6 +47,17 @@ jobs:
           check "XMLHttpRequest"     'new XMLHttpRequest\b'
           check "http.request"       '\bhttp\.request\s*\('
           check "https.request"      '\bhttps\.request\s*\('
+
+          # node:http is allowed only in the opt-in inbound MCP listener.
+          HITS="$(rg --pcre2 -n --glob '*.ts' 'from[[:space:]]+["'\'']node:(http|https|http2)["'\'']' src || true)"
+          FILTERED="$(printf '%s\n' "$HITS" | grep -v 'src/mcp/http.ts' | grep -v '^$' || true)"
+          if [ -n "$FILTERED" ]; then
+            echo "❌ FAIL: node:http(s) import outside src/mcp/http.ts"
+            echo "$FILTERED"
+            FAIL=1
+          else
+            echo "✅ PASS: node:http is limited to src/mcp/http.ts"
+          fi
 
           if [ $FAIL -ne 0 ]; then
             echo ""
@@ -121,7 +132,7 @@ jobs:
           "
 
   perf-smoke:
-    name: Performance — Inference and hover latency targets
+    name: Performance — Inference and conflict detection
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
