@@ -91,4 +91,21 @@ describe("module dependency graph", () => {
     expect(graph.nodes).toEqual(["src/x.ts"]);
     expect(graph.edges).toEqual([]);
   });
+
+  it("resolves NodeNext .js/.jsx imports to .ts/.tsx files when no .js file exists", () => {
+    const esmExtracts: AstExtract[] = [
+      extract("src/app.ts", ["./utils.js", "./view.jsx", "./legacy.js"]),
+      extract("src/utils.ts", []),
+      extract("src/view.tsx", []),
+      extract("src/legacy.js", []),
+      extract("src/legacy.ts", []),
+    ];
+
+    const edges = buildModuleEdges(esmExtracts);
+    expect(edges).toEqual([
+      { from: "src/app.ts", to: "src/legacy.js" },
+      { from: "src/app.ts", to: "src/utils.ts" },
+      { from: "src/app.ts", to: "src/view.tsx" },
+    ]);
+  });
 });

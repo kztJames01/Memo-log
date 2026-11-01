@@ -21,7 +21,7 @@ export interface FileState {
   changedAt: number;
   /**
    * Structural export data captured at scan time. Optional for backwards
-   * compatibility with state files written before Phase B.
+   * compatibility with older state files.
    */
   exports?: Record<string, StoredExportState> | undefined;
 }

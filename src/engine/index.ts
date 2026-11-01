@@ -60,7 +60,10 @@ import {
   rustWalk,
   rustStructuralDiff,
   rustRank,
+  detectBreakingChangesWithEngine,
   detectBreakingChangesWithRust,
+  resolveAnalysisEngine,
+  type AnalysisEngine,
   type RustCoreInfo
 } from "./rustCore.js";
 
@@ -125,7 +128,9 @@ export {
   rustWalk,
   rustStructuralDiff,
   rustRank,
+  detectBreakingChangesWithEngine,
   detectBreakingChangesWithRust,
+  resolveAnalysisEngine,
   buildCurrentState,
   loadState,
   saveState,
@@ -139,6 +144,7 @@ export {
 };
 
 export type {
+  AnalysisEngine,
   RustCoreInfo,
   InitResult,
   LoadedAiMemoryConfig,

@@ -1,4 +1,4 @@
-// Tests for runtime inference engine (Phase 4 opt-in)
+// Tests for runtime inference engine (opt-in)
 import { describe, it, expect } from "vitest";
 import { inferRuntimeBehavior, renderInferenceMarkdown } from "../src/engine/runtimeInference.js";
 import type { ParsedFile } from "../src/parsers/types.js";

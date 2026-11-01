@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 
+import { PortableCardSchema, type PortableCard } from "../types/cards.js";
 import { FileRefSchema } from "../engine/anti-hallucination.js";
 import { CliError, ExitCode } from "../engine/errors.js";
 import {
@@ -91,6 +92,8 @@ export const ExportContextSchema = z
     legend: z.array(z.string().min(1)).min(1),
     budget: ExportContextBudgetSchema,
     conflicts: z.array(ExportContextConflictSchema),
+    /** Scoped user-authored cards (F-14). Omitted when there are none. */
+    cards: z.array(PortableCardSchema).optional(),
     entries: z.array(ExportContextEntrySchema),
   })
   .strict();
@@ -109,6 +112,8 @@ export interface BuildExportContextOptions {
   reorder?: boolean | undefined;
   /** Deterministic conflict entries from the multi-agent conflict detector. */
   conflicts?: readonly ConflictEntry[] | undefined;
+  /** Scoped cards to include. Trimmed from the end if they do not fit the budget. */
+  cards?: readonly PortableCard[] | undefined;
 }
 
 export interface WriteExportContextOptions extends BuildExportContextOptions {
@@ -312,6 +317,7 @@ function buildPayload(
   entries: ExportContextEntry[],
   truncated: boolean,
   totalCandidates: number,
+  cards: readonly PortableCard[] = [],
 ): ExportContext {
   return {
     kind: "memo-log-export-context",
@@ -326,6 +332,7 @@ function buildPayload(
       totalCandidates,
     },
     conflicts: [...conflicts],
+    ...(cards.length > 0 ? { cards: [...cards] } : {}),
     entries,
   };
 }
@@ -411,6 +418,7 @@ export function buildExportContext(
     : "ranked";
   const conflicts = selectConflicts(options.conflicts);
   const rankedEntries = rankSnapshotEntries(snapshot, options);
+  let cards = [...(options.cards ?? [])];
 
   const orderSelected = (count: number): ExportContextEntry[] => {
     const selected = rankedEntries.slice(0, count);
@@ -428,8 +436,16 @@ export function buildExportContext(
     [],
     rankedEntries.length > 0,
     rankedEntries.length,
+    cards,
   );
-  const minimumTokens = payloadTokens(emptyPayload);
+  let minimumTokens = payloadTokens(emptyPayload);
+  // Cards are optional context: drop the last ones before failing the budget.
+  while (minimumTokens > maxTokens && cards.length > 0) {
+    cards = cards.slice(0, -1);
+    minimumTokens = payloadTokens(
+      buildPayload(audience, maxTokens, ordering, conflicts, [], rankedEntries.length > 0, rankedEntries.length, cards),
+    );
+  }
   if (minimumTokens > maxTokens) {
     throw new CliError(
       `--max-tokens ${maxTokens} is too small; the legend and budget metadata need at least ~${minimumTokens} tokens.`,
@@ -453,6 +469,7 @@ export function buildExportContext(
       orderSelected(mid),
       mid < rankedEntries.length,
       rankedEntries.length,
+      cards,
     );
     if (payloadTokens(candidatePayload) <= maxTokens) {
       best = mid;
@@ -471,6 +488,7 @@ export function buildExportContext(
     orderSelected(included),
     included < rankedEntries.length,
     rankedEntries.length,
+    cards,
   );
 
   // The estimate itself occupies bytes in the JSON. Iterate to a stable value,
@@ -497,6 +515,7 @@ export function buildExportContext(
       orderSelected(included),
       included < rankedEntries.length,
       rankedEntries.length,
+      cards,
     );
   }
 
@@ -540,6 +559,21 @@ export function renderExportContextMarkdown(payload: ExportContext): string {
         `- [${conflict.severity}] \`${conflict.exportName}\` in \`${conflict.filePath}\` — ${conflict.message}`,
       );
       lines.push(`  - refs: ${conflict.refs.join(", ")}`);
+    }
+    lines.push("");
+  }
+
+  if (payload.cards !== undefined && payload.cards.length > 0) {
+    lines.push(
+      "## Project cards",
+      "",
+      "> Written by the user, not generated. Each card is anchored to references and carries a hash you can verify.",
+      "",
+    );
+    for (const card of payload.cards) {
+      lines.push(`- **${card.type}** (${card.scope}) ${card.content}`);
+      lines.push(`  - refs: ${card.refs.join(", ")}`);
+      lines.push(`  - hash: ${card.hash}`);
     }
     lines.push("");
   }

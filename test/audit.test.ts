@@ -1,4 +1,4 @@
-// Tests for the audit export command (Phase 4)
+// Tests for the audit export command
 import { describe, it, expect } from "vitest";
 import { parseConflictReportEvents, runAuditCommand } from "../src/cli/audit.js";
 import fs from "node:fs";

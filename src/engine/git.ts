@@ -128,6 +128,59 @@ export class GitService {
     return `git add -A -- ${safeFiles.join(" ")} && git commit -m ${safeMessage}`;
   }
 
+  /**
+   * Paths changed between a revision and the working tree, normalized to
+   * POSIX separators. Returns an empty list outside a git work tree.
+   */
+  async getChangedPathsSince(rev: string): Promise<string[]> {
+    if (!(await this.isInsideGitRepo())) {
+      return [];
+    }
+    if (rev.trim().length === 0 || rev.trim().startsWith("-")) {
+      throw new Error(`Invalid git revision: "${rev}"`);
+    }
+    const result = await this.runGit(["diff", "--name-only", rev, "--"], false);
+    return result.stdout
+      .split("\n")
+      .map((line) => normalizeFilePath(line.trim()))
+      .filter((line) => line.length > 0)
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  /** Full HEAD sha, or undefined when this directory is not a git work tree. */
+  async getHeadSha(): Promise<string | undefined> {
+    if (!(await this.isInsideGitRepo())) {
+      return undefined;
+    }
+    const result = await this.runGit(["rev-parse", "HEAD"], true);
+    const sha = result.stdout.trim().toLowerCase();
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+  }
+
+  /**
+   * True when `ancestor` is an ancestor of (or equal to) `descendant`. Both
+   * must be full commit shas; anything else returns false so callers treat the
+   * relationship as unverified.
+   */
+  async isAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    const sha = /^[0-9a-f]{40}$/;
+    if (!sha.test(ancestor) || !sha.test(descendant)) {
+      return false;
+    }
+    if (!(await this.isInsideGitRepo())) {
+      return false;
+    }
+    try {
+      await execFileAsync("git", ["merge-base", "--is-ancestor", ancestor, descendant], {
+        cwd: this.cwd,
+        encoding: "utf8",
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async isInsideGitRepo(): Promise<boolean> {
     const result = await this.runGit(["rev-parse", "--is-inside-work-tree"], true);
     return result.stdout.trim() === "true";

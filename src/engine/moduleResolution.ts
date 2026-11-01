@@ -36,6 +36,16 @@ const INDEX_SUFFIXES = [
   "/index.jsx",
 ] as const;
 
+const JS_EXTENSION_REWRITES: ReadonlyArray<{
+  ext: string;
+  replacements: readonly string[];
+}> = [
+  { ext: ".js", replacements: [".ts", ".tsx"] },
+  { ext: ".jsx", replacements: [".tsx", ".ts"] },
+  { ext: ".mjs", replacements: [".mts"] },
+  { ext: ".cjs", replacements: [".cts"] },
+];
+
 export function resolveImportPath(
   base: string,
   files: ReadonlySet<string>,
@@ -44,6 +54,17 @@ export function resolveImportPath(
     const candidate = `${base}${suffix}`;
     if (files.has(candidate)) {
       return candidate;
+    }
+  }
+  for (const rule of JS_EXTENSION_REWRITES) {
+    if (base.endsWith(rule.ext)) {
+      const stem = base.slice(0, -rule.ext.length);
+      for (const replacement of rule.replacements) {
+        const candidate = `${stem}${replacement}`;
+        if (files.has(candidate)) {
+          return candidate;
+        }
+      }
     }
   }
   for (const suffix of INDEX_SUFFIXES) {

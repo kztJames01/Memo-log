@@ -45,7 +45,10 @@ import {
   writeBreakingChangeScaffolds,
   type ScaffoldWriteResult,
 } from "./scaffolds.js";
-import { detectBreakingChangesWithRust } from "./rustCore.js";
+import {
+  detectBreakingChangesWithEngine,
+  type AnalysisEngine,
+} from "./rustCore.js";
 import type { SignificanceOptions } from "./significance.js";
 import { CommitGrouper } from "./commit-grouper.js";
 import type { GitChange } from "./git.js";
@@ -89,6 +92,8 @@ export interface RunScanCommandResult {
   diffResult: DiffResult;
   extracts: AstExtract[];
   breakingChanges: BreakingChange[];
+  /** Engine that produced the structural diff for this scan. */
+  engine: AnalysisEngine;
   docsCheck?: DocsCheckResult | undefined;
   dependencyGraph?: DependencyGraphWriteResult | undefined;
   scaffolds?: ScaffoldWriteResult | undefined;
@@ -158,11 +163,12 @@ export async function runScanCommand(
   // Capture breaking changes before the fresh state overwrites the baseline.
   // The Rust core is used when available; it consumes the same persisted state
   // and falls back to the TypeScript implementation otherwise.
-  const breakingChanges = detectBreakingChangesWithRust(
+  const structuralDiff = detectBreakingChangesWithEngine(
     previousState,
     scanDetails.extracts,
     { mode: config.rustCore, cwd: rootDir },
   );
+  const breakingChanges = structuralDiff.changes;
   const docsCheck = input.checkDocs === true
     ? evaluateDocsCoverage(diffResult, scanDetails.extracts, {
         criticalPaths: config.docs.criticalPaths,
@@ -255,6 +261,7 @@ export async function runScanCommand(
     diffResult,
     extracts: scanDetails.extracts,
     breakingChanges,
+    engine: structuralDiff.engine,
     ...(docsCheck !== undefined ? { docsCheck } : {}),
     ...(dependencyGraph !== undefined ? { dependencyGraph } : {}),
     ...(scaffolds !== undefined ? { scaffolds } : {}),

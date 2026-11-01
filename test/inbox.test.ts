@@ -16,7 +16,13 @@ import {
   renderBrowser,
 } from "../src/cli/ticketBrowser.js";
 import { loadTicket, loadTickets } from "../src/engine/tickets.js";
-import { transitionTicket } from "../src/engine/ticketCommands.js";
+import { markChecklistItem, transitionTicket } from "../src/engine/ticketCommands.js";
+
+function finishTicket(root: string, id: string): void {
+  for (const item of loadTicket(root, id)!.checklist) {
+    markChecklistItem({ rootDir: root, ticketId: id, item: item.id, evidence: item.ref });
+  }
+}
 
 async function makeTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -120,6 +126,7 @@ describe("ticket browser reducer", () => {
     await runCli(["init", root]);
     const id = await createTicket(root, "filter");
     transitionTicket({ rootDir: root, ticketId: id, action: "accept" });
+    finishTicket(root, id);
     transitionTicket({ rootDir: root, ticketId: id, action: "done" });
 
     const all = loadTickets(root);
@@ -245,6 +252,7 @@ describe("inbox command", () => {
     await runCli(["init", root]);
     const id = await createTicket(root, "done");
     transitionTicket({ rootDir: root, ticketId: id, action: "accept" });
+    finishTicket(root, id);
     transitionTicket({ rootDir: root, ticketId: id, action: "done" });
 
     expect(loadTicket(root, id)?.state).toBe("done");
@@ -306,6 +314,9 @@ describe("inbox command", () => {
     await runCli(["init", root]);
     const first = await createTicket(root, "keepFirst");
     const second = await createTicket(root, "keepSecond");
+    // F-12: a ticket can only go done once every item carries evidence.
+    finishTicket(root, first);
+    finishTicket(root, second);
 
     const { input } = fakeTtyInput();
     const output = new PassThrough();

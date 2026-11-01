@@ -11,7 +11,7 @@ async function makeTempDir(prefix: string): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
-describe("cli phase 4 integration", () => {
+describe("cli integration", () => {
   it("scan --infer-runtime writes inference markdown from real scan outputs", async () => {
     const root = await makeTempDir("memolog-cli-infer-");
     await runCli(["init", root]);

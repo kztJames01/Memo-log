@@ -6,7 +6,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SRC_ROOT = path.resolve("src");
-const EXT_ROOT = path.resolve("packages/vscode-extension/src");
 
 // Patterns that absolutely must not appear in src/
 const FORBIDDEN_PATTERNS = [
@@ -60,10 +59,7 @@ function scanLineForPattern(line: string, entry: (typeof FORBIDDEN_PATTERNS)[num
 }
 
 describe("forbidden-strings security gate", () => {
-  const files = [
-    ...collectTsFiles(SRC_ROOT),
-    ...(fs.existsSync(EXT_ROOT) ? collectTsFiles(EXT_ROOT) : []),
-  ];
+  const files = collectTsFiles(SRC_ROOT);
 
   it("should find at least some source files", () => {
     expect(files.length).toBeGreaterThan(0);

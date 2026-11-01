@@ -10,7 +10,7 @@ import {
   type TicketAction,
 } from "../engine/ticketCommands.js";
 import { loadTickets } from "../engine/tickets.js";
-import { filterTickets } from "./query.js";
+import { filterTickets } from "../engine/contextQuery.js";
 import {
   applyBrowserKey,
   clampBrowserSelection,
@@ -33,6 +33,7 @@ export interface InboxCommandOptions {
   json?: boolean | undefined;
   quiet?: boolean | undefined;
   interactive?: boolean | undefined;
+  board?: boolean | undefined;
 }
 
 export function loadInboxTickets(options: InboxCommandOptions) {
@@ -93,8 +94,8 @@ function draw(state: BrowserState, output: NodeJS.WritableStream): void {
   output.write(`${clearScreen()}${renderBrowser(state, { color: true })}\n`);
 }
 
-async function promptReason(
-  ticketId: string,
+async function promptLine(
+  label: string,
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
 ): Promise<string | undefined> {
@@ -102,7 +103,7 @@ async function promptReason(
   const rl = readline.createInterface({ input, output });
   try {
     const answer = await new Promise<string>((resolve) => {
-      rl.question(`Reason for blocking ${ticketId}: `, resolve);
+      rl.question(label, resolve);
     });
     const trimmed = answer.trim();
     return trimmed.length > 0 ? trimmed : undefined;
@@ -116,10 +117,11 @@ export async function runInteractive(
   io: InboxIo = {},
 ): Promise<number> {
   const tickets = loadTickets(options.rootDir);
-  const initialFilter: BrowserFilter = options.state ?? "inbox";
+  const initialFilter: BrowserFilter = options.state ?? (options.board === true ? "all" : "inbox");
   let state = createBrowserState(tickets, initialFilter, {
     category: options.category,
     limit: options.limit,
+    view: options.board === true ? "board" : "list",
   });
   const input: InboxInput = io.input ?? process.stdin;
   const output: NodeJS.WritableStream = io.output ?? process.stdout;
@@ -166,14 +168,30 @@ export async function runInteractive(
           const ticket = state.tickets.find((entry) => entry.id === ticketId);
           const item = ticket?.checklist.find((entry) => entry.id === action.itemId);
           const status = item?.status === "done" ? "pending" : "done";
-          markChecklistItem({ rootDir: options.rootDir, ticketId, item: action.itemId, status });
+          let evidence: string | undefined;
+          if (status === "done") {
+            prompting = true;
+            input.setRawMode?.(false);
+            try {
+              evidence = await promptLine(
+                `Evidence for ${action.itemId} ([file:line], sha, test:<name>, log:<hash>): `,
+                input,
+                output,
+              );
+            } finally {
+              input.setRawMode?.(true);
+              input.resume?.();
+              prompting = false;
+            }
+          }
+          markChecklistItem({ rootDir: options.rootDir, ticketId, item: action.itemId, status, evidence });
           state = { ...state, message: `Updated ${action.itemId} → ${status}` };
         } else if (action.type === "block") {
           prompting = true;
           input.setRawMode?.(false);
           let reason: string | undefined;
           try {
-            reason = await promptReason(ticketId, input, output);
+            reason = await promptLine(`Reason for blocking ${ticketId}: `, input, output);
           } finally {
             input.setRawMode?.(true);
             input.resume?.();
