@@ -56,6 +56,8 @@ export interface MaterializeTicketInput {
   breakingChanges: readonly BreakingChange[];
   weights?: Partial<ImpactWeights> | undefined;
   generatedAt: string;
+  /** Git HEAD at session end, when the tree is a repository. */
+  baseCommit?: string | undefined;
 }
 
 export interface MaterializeTicketResult {
@@ -77,6 +79,7 @@ export function createTicketId(
   session: Session,
   diffResult: DiffResult,
   breakingChanges: readonly BreakingChange[],
+  baseCommit?: string,
 ): string {
   const changes = diffResult.changes
     .filter((change) => change.changeType !== "UNTOUCHED")
@@ -85,8 +88,11 @@ export function createTicketId(
   const breaking = breakingChanges
     .map(stableChangeKey)
     .sort((a, b) => a.localeCompare(b));
+  // Include the base commit only when one exists, so non-git trees keep the
+  // previous hash. A present SHA makes the id unique to that baseline.
+  const base = baseCommit !== undefined && baseCommit.length > 0 ? `${baseCommit}\n` : "";
   const hash = createHash("sha256")
-    .update(`${session.id}\n${changes.join("\n")}\n${breaking.join("\n")}`)
+    .update(`${session.id}\n${base}${changes.join("\n")}\n${breaking.join("\n")}`)
     .digest("hex")
     .slice(0, 12);
   return `T-${hash}`;
@@ -506,7 +512,7 @@ export function materializeTicket(
   input: MaterializeTicketInput,
 ): MaterializeTicketResult {
   const { session, diffResult, extracts, breakingChanges } = input;
-  const ticketId = createTicketId(session, diffResult, breakingChanges);
+  const ticketId = createTicketId(session, diffResult, breakingChanges, input.baseCommit);
 
   const changed = diffResult.changes
     .filter((change) => change.changeType !== "UNTOUCHED")

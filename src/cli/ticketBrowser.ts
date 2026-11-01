@@ -15,6 +15,7 @@ export type BrowserFilter = "inbox" | TicketState | "all";
 export interface BrowserScope {
   category?: Category | undefined;
   limit?: number | undefined;
+  view?: "list" | "board" | undefined;
 }
 
 export const BROWSER_FILTERS: readonly BrowserFilter[] = [
@@ -34,6 +35,7 @@ export interface BrowserState {
   itemCursor: number;
   filter: BrowserFilter;
   scope: BrowserScope;
+  view: "list" | "board";
   help: boolean;
   message?: string | undefined;
 }
@@ -97,6 +99,7 @@ export function createBrowserState(
     itemCursor: 0,
     filter,
     scope,
+    view: scope.view ?? "list",
     help: false,
   };
 }
@@ -156,6 +159,13 @@ export function applyBrowserKey(state: BrowserState, key: string): BrowserKeyRes
     const index = BROWSER_FILTERS.indexOf(state.filter);
     const next = BROWSER_FILTERS[(index + 1) % BROWSER_FILTERS.length] ?? "inbox";
     return { state: withFilter(state, next), action: { type: "none" } };
+  }
+
+  if (key === "v") {
+    return {
+      state: { ...state, view: state.view === "board" ? "list" : "board" },
+      action: { type: "none" },
+    };
   }
 
   if (key === "up" || key === "k") {
@@ -240,12 +250,45 @@ const FILTER_LABEL: Record<BrowserFilter, string> = {
   all: "all",
 };
 
+const BOARD_COLUMNS: ReadonlyArray<{ state: TicketState; label: string }> = [
+  { state: "open", label: "Open" },
+  { state: "needs_review", label: "In review" },
+  { state: "blocked", label: "Blocked" },
+  { state: "done", label: "Done" },
+];
+
+export function renderBoardColumns(
+  tickets: readonly Ticket[],
+  selectedId?: string | undefined,
+): string[] {
+  const lines: string[] = [];
+  for (const col of BOARD_COLUMNS) {
+    const group = tickets.filter((ticket) => ticket.state === col.state);
+    lines.push(`## ${col.label} (${group.length})`);
+    if (group.length === 0) {
+      lines.push("  (empty)");
+    } else {
+      for (const ticket of group) {
+        const marker = ticket.id === selectedId ? ">" : " ";
+        const done = ticket.checklist.filter((item) => item.status === "done").length;
+        const blocked = ticket.blockedReason !== undefined ? ` — blocked: ${ticket.blockedReason}` : "";
+        lines.push(
+          `${marker} ${ticket.id} ${ticket.title} (${done}/${ticket.checklist.length} checked)${blocked}`,
+        );
+      }
+    }
+    lines.push("");
+  }
+  return lines;
+}
+
 export function renderBrowser(state: BrowserState, options: { color?: boolean } = {}): string {
   const lines: string[] = [];
   const dim = (value: string): string => (options.color === true ? `\x1b[2m${value}\x1b[0m` : value);
   const bold = (value: string): string => (options.color === true ? `\x1b[1m${value}\x1b[0m` : value);
 
-  lines.push(bold(`memo-log tickets — ${FILTER_LABEL[state.filter]}`));
+  const viewSuffix = state.view === "board" ? " · board view" : "";
+  lines.push(bold(`memo-log tickets — ${FILTER_LABEL[state.filter]}${viewSuffix}`));
   lines.push(dim("↑/↓ move · enter expand · tab item · space toggle · a accept · d done · b block · r reopen · f filter · ? help · q quit"));
   lines.push("");
 

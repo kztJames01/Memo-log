@@ -5,9 +5,14 @@
 // create tickets. Every transition is appended to `stateHistory` with a
 // timestamp and actor, and both the JSON and Markdown renderings are rewritten
 // atomically.
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { CliError, ExitCode } from "./errors.js";
+import { emitReviewSignal } from "./reviewSignals.js";
 import { loadTicket, writeTicket } from "./tickets.js";
-import { TicketSchema, type ChecklistItem, type Ticket, type TicketState } from "../types/ticket.js";
+import { EVIDENCE_MESSAGE, EVIDENCE_PATTERN, TicketSchema, type ChecklistItem, type Ticket, type TicketState } from "../types/ticket.js";
 
 export type TicketAction = "accept" | "done" | "block" | "reopen";
 
@@ -55,6 +60,20 @@ export function transitionTicket(options: TicketTransitionOptions): TicketTransi
     );
   }
 
+  if (options.action === "done") {
+    const missing = ticket.checklist.filter(
+      (item) => item.status !== "done" || item.evidence === undefined,
+    );
+    if (missing.length > 0) {
+      throw new CliError(
+        `Cannot mark ticket ${ticket.id} done: ${missing.length} checklist item(s) lack checked-off evidence ` +
+          `(${missing.map((item) => item.id).join(", ")}). ` +
+          `Use: memo-log ticket ${ticket.id} check <item> <evidence>`,
+        ExitCode.ConfigError,
+      );
+    }
+  }
+
   const reason = options.reason?.trim();
   if (options.action === "block" && (reason === undefined || reason.length === 0)) {
     throw new CliError(
@@ -86,6 +105,8 @@ export function transitionTicket(options: TicketTransitionOptions): TicketTransi
   });
 
   writeTicket(options.rootDir, updated);
+  appendActivity(options.rootDir, `${now}\t${options.actor ?? "human"}\t${options.action}\t${ticket.id}`);
+  signalReview(options.rootDir, ticket.id, now);
   return { ticket: updated, previousState: ticket.state };
 }
 
@@ -95,6 +116,8 @@ export interface MarkChecklistItemOptions {
   /** Checklist item id (`C-...`) or a 1-based index. */
   item: string;
   status?: "pending" | "done" | undefined;
+  /** Required when status is "done": [file:line], sha, test:<name>, or log:<hash>. */
+  evidence?: string | undefined;
   now?: string | undefined;
 }
 
@@ -120,26 +143,71 @@ export function markChecklistItem(options: MarkChecklistItemOptions): MarkCheckl
     );
   }
 
-  if (existing.status === targetStatus) {
+  const evidence = options.evidence?.trim();
+  if (targetStatus === "done") {
+    if (evidence === undefined || evidence.length === 0) {
+      throw new CliError(
+        `Checking ${existing.id} requires evidence: [file:line], a commit sha, test:<name>, or log:<hash>.`,
+        ExitCode.ConfigError,
+      );
+    }
+    if (!EVIDENCE_PATTERN.test(evidence)) {
+      throw new CliError(`${EVIDENCE_MESSAGE} (received "${evidence}").`, ExitCode.ConfigError);
+    }
+  }
+
+  if (existing.status === targetStatus && (targetStatus === "pending" || existing.evidence === evidence)) {
     return { ticket, item: existing, changed: false };
   }
 
   const now = options.now ?? new Date().toISOString();
-  const checklist = ticket.checklist.map((item, itemIndex) =>
-    itemIndex === index ? { ...item, status: targetStatus } : item,
-  );
+  const checklist = ticket.checklist.map((item, itemIndex) => {
+    if (itemIndex !== index) return item;
+    const { evidence: _old, ...rest } = item;
+    return targetStatus === "done" && evidence !== undefined
+      ? { ...rest, status: targetStatus, evidence }
+      : { ...rest, status: targetStatus };
+  });
   const updated = TicketSchema.parse({
     ...ticket,
     updatedAt: now,
     checklist,
   });
   writeTicket(options.rootDir, updated);
+  appendActivity(
+    options.rootDir,
+    `${now}\thuman\tchecklist:${targetStatus}\t${ticket.id}\t${existing.id}`,
+  );
+  signalReview(options.rootDir, ticket.id, now);
 
   return {
     ticket: updated,
     item: checklist[index] as ChecklistItem,
     changed: true,
   };
+}
+
+/** Side log of human and agent actions. Not part of ticket bytes. */
+function appendActivity(rootDir: string, line: string): void {
+  const dir = join(rootDir, ".memo-log");
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, "activity.log"), `${line}\n`, { encoding: "utf8", mode: 0o600 });
+}
+
+export function readActivity(rootDir: string): readonly string[] {
+  try {
+    return readFileSync(join(rootDir, ".memo-log", "activity.log"), "utf8")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function signalReview(rootDir: string, ticketId: string, at: string): void {
+  const hash = createHash("sha256").update(`${ticketId}\n${at}`).digest("hex").slice(0, 12);
+  emitReviewSignal(rootDir, ticketId, hash);
 }
 
 function resolveChecklistIndex(ticket: Ticket, item: string): number {
@@ -170,11 +238,14 @@ export function parseTicketAction(value: string | undefined): TicketAction | und
   if (value === undefined) {
     return undefined;
   }
+  if (value === "bounce") {
+    return "block";
+  }
   if (value === "accept" || value === "done" || value === "block" || value === "reopen") {
     return value;
   }
   throw new CliError(
-    `Unknown ticket action "${value}". Use accept, done, block, or reopen.`,
+    `Unknown ticket action "${value}". Use accept, done, block, bounce, or reopen.`,
     ExitCode.ConfigError,
   );
 }

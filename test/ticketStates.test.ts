@@ -63,6 +63,13 @@ async function createTicket(root: string): Promise<string> {
   return payload.ticket.id;
 }
 
+function checkAll(root: string, id: string): void {
+  const ticket = loadTicket(root, id)!;
+  ticket.checklist.forEach((item) => {
+    markChecklistItem({ rootDir: root, ticketId: id, item: item.id, evidence: item.ref });
+  });
+}
+
 describe("ticket state transitions", () => {
   it("moves open → needs_review → done and records human events", async () => {
     const root = await makeTempDir("memolog-ticket-state-");
@@ -79,6 +86,7 @@ describe("ticket state transitions", () => {
     expect(accepted.ticket.stateHistory.map((event) => event.state)).toEqual(["open", "needs_review"]);
     expect(accepted.ticket.stateHistory.at(-1)?.actor).toBe("human");
 
+    checkAll(root, id);
     const done = transitionTicket({
       rootDir: root,
       ticketId: id,
@@ -121,6 +129,7 @@ describe("ticket state transitions", () => {
   it("rejects invalid transitions", async () => {
     const root = await makeTempDir("memolog-ticket-invalid-");
     const id = await createTicket(root);
+    checkAll(root, id);
     expect(() =>
       transitionTicket({ rootDir: root, ticketId: id, action: "done" }),
     ).not.toThrow();
@@ -140,16 +149,18 @@ describe("ticket state transitions", () => {
       rootDir: root,
       ticketId: id,
       item: first.id,
+      evidence: first.ref,
       now: "2026-02-01T00:00:00.000Z",
     });
     expect(marked.changed).toBe(true);
     expect(marked.item.status).toBe("done");
+    expect(marked.item.evidence).toBe(first.ref);
 
-    const again = markChecklistItem({ rootDir: root, ticketId: id, item: first.id });
+    const again = markChecklistItem({ rootDir: root, ticketId: id, item: first.id, evidence: first.ref });
     expect(again.changed).toBe(false);
 
     const second = ticket!.checklist[1]!;
-    markChecklistItem({ rootDir: root, ticketId: id, item: "2" });
+    markChecklistItem({ rootDir: root, ticketId: id, item: "2", evidence: "test:second item" });
     const reloaded = loadTicket(root, id)!;
     expect(reloaded.checklist[1]?.status).toBe("done");
     expect(checklistProgress(reloaded).done).toBeGreaterThanOrEqual(2);
@@ -165,6 +176,8 @@ describe("ticket state CLI", () => {
     expect(await runCli(["ticket", id, "accept", "-C", root])).toBe(0);
     expect(loadTicket(root, id)?.state).toBe("needs_review");
 
+    expect(await runCli(["ticket", id, "done", "-C", root])).toBe(2);
+    checkAll(root, id);
     expect(await runCli(["ticket", id, "done", "-C", root])).toBe(0);
     expect(loadTicket(root, id)?.state).toBe("done");
 
@@ -176,10 +189,17 @@ describe("ticket state CLI", () => {
     expect(loadTicket(root, id)?.blockedReason).toBe("external dependency");
 
     const itemId = loadTicket(root, id)!.checklist[0]!.id;
-    expect(await runCli(["ticket", id, "check", itemId, "-C", root])).toBe(0);
-    expect(loadTicket(root, id)?.checklist[0]?.status).toBe("done");
     expect(await runCli(["ticket", id, "uncheck", itemId, "-C", root])).toBe(0);
-    expect(loadTicket(root, id)?.checklist[0]?.status).toBe("pending");
+    expect(await runCli(["ticket", id, "check", itemId, "-C", root])).toBe(2);
+    expect(await runCli(["ticket", id, "check", itemId, "not evidence!", "-C", root])).toBe(2);
+    expect(await runCli(["ticket", id, "check", itemId, "src/a.ts:3", "-C", root])).toBe(2);
+    expect(await runCli(["ticket", id, "check", itemId, "[src/a.ts:3]", "-C", root])).toBe(0);
+    expect(loadTicket(root, id)?.checklist[0]?.status).toBe("done");
+    expect(loadTicket(root, id)?.checklist[0]?.evidence).toBe("[src/a.ts:3]");
+    expect(await runCli(["ticket", id, "uncheck", itemId, "-C", root])).toBe(0);
+    const unchecked = loadTicket(root, id)?.checklist[0];
+    expect(unchecked?.status).toBe("pending");
+    expect(unchecked?.evidence).toBeUndefined();
   });
 });
 

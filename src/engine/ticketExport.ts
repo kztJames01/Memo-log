@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 import { writeFileAtomicSync } from "./atomicWrite.js";
+import { listCards, renderCardsMarkdown } from "./cards.js";
 import { loadTickets } from "./tickets.js";
 import type { Category } from "../types/categories.js";
 import type { Ticket, TicketState } from "../types/ticket.js";
@@ -230,6 +231,10 @@ export function writeMarkdownExport(options: TicketExportOptions): string {
   for (const ticket of tickets) {
     const draft = buildGithubIssue(ticket);
     lines.push(draft.body, "", "---", "");
+  }
+  const cards = listCards(options.rootDir);
+  if (cards.length > 0) {
+    lines.push(renderCardsMarkdown(cards), "");
   }
   writeFileAtomicSync(target, lines.join("\n"));
   return target;

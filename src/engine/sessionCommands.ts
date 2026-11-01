@@ -6,6 +6,7 @@
 import { join } from "node:path";
 
 import { CliError, ExitCode } from "./errors.js";
+import { GitService } from "./git.js";
 import {
   buildCurrentState,
   diffStates,
@@ -86,6 +87,9 @@ export async function runSessionEnd(
 ): Promise<SessionCommandResult> {
   const rootDir = options.loadedConfig.rootDir;
   const active = loadCurrentSession(rootDir);
+  // #region agent log
+  fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "sessionCommands.ts:runSessionEnd", message: "end loaded current session", data: { rootDir, found: active !== null, id: active?.id, status: active?.status }, timestamp: Date.now(), hypothesisId: "C" }) }).catch(() => {});
+  // #endregion
   if (!active) {
     throw new CliError(
       "No active session. Run `memo-log session start [label]` first.",
@@ -119,6 +123,7 @@ export async function runSessionEnd(
     };
   }
 
+  const baseCommit = await new GitService(rootDir).getHeadSha();
   const materialized = materializeTicket({
     session: active,
     diffResult,
@@ -126,6 +131,7 @@ export async function runSessionEnd(
     breakingChanges,
     weights: options.loadedConfig.config.ranking.weights,
     generatedAt: endedAt,
+    ...(baseCommit !== undefined ? { baseCommit } : {}),
   });
   const written = writeTicket(rootDir, materialized.ticket);
   const completed = completeSession(rootDir, active, endedAt, written.ticket.id);

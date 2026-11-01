@@ -7,6 +7,15 @@ const FileRefSchema = z
   .string()
   .regex(/^\[.+:\d+(?::\d+)?\]$/, "Checklist references must look like [file:line]");
 
+/**
+ * Accepted evidence forms: `[file:line]`, a commit sha, `test:<name>`, or
+ * `log:<hash>`. Nothing free-form, so evidence stays mechanically checkable.
+ */
+export const EVIDENCE_PATTERN =
+  /^(?:\[[^\]]+:\d+(?::\d+)?\]|[0-9a-f]{7,40}|test:[^\s].{0,198}|log:[0-9a-f]{12,64})$/;
+export const EVIDENCE_MESSAGE =
+  "Evidence must be [file:line], a commit sha, test:<name>, or log:<hash>";
+
 // Deterministic session ticket schema.
 //
 // Every checklist item must be mechanically derived from code facts and carry a
@@ -41,6 +50,11 @@ export const ChecklistItemSchema = z
     status: z.enum(["pending", "done"]).default("pending"),
     /** True when the fact was derived from a deterministic scan. */
     verified: z.boolean(),
+    /**
+     * Evidence attached when the item was checked off (F-12). Required to
+     * mark an item done; cleared when the item returns to pending.
+     */
+    evidence: z.string().regex(EVIDENCE_PATTERN, EVIDENCE_MESSAGE).optional(),
   })
   .strict();
 
