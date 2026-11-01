@@ -8,22 +8,69 @@ network, no generated intent.
 
 ## Quick start
 
+Install (Node.js 22.13+, no `sudo`; [read the script](scripts/install.sh) first if you like):
+
+```bash
+curl -fsSL https://memo-log.netlify.app/install | bash
+```
+
+Or use npm directly (`npm install -g memo-log`), or skip installing with `npx`.
+
+On a terminal, open the keyboard menu:
+
+```bash
+npx memo-log
+```
+
+Agents use the local MCP server. Add this to Claude Code (`.mcp.json`), Cursor
+(`.cursor/mcp.json`), or OpenCode (`opencode.json`):
+
+```json
+{
+  "mcpServers": {
+    "memo-log": {
+      "command": "npx",
+      "args": ["memo-log", "mcp", "-C", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+CI and scripts keep the non-interactive scan:
+
 ```bash
 npx memo-log scan .
 ```
 
-That is the whole happy path. You get:
-
-- `MEMO_LOG.md` — a dual-audience snapshot (executive brief + engineering ledger)
-- `MEMO_LOG.json` — the same facts, schema-validated for tools
-- `.memo-log/state.json` — hashes and fingerprints for the next diff
+That writes `MEMO_LOG.md`, `MEMO_LOG.json`, and `.memo-log/state.json`. The VS
+Code extension is archived at git tag `extension-archive-v0`.
 
 Install it globally if you use it often:
 
 ```bash
 npm install -g memo-log
-memo-log scan .
+memo-log
 ```
+
+Review tickets in your IDE's integrated browser (VS Code / Cursor: *Simple
+Browser: Show*, then paste the URL):
+
+```bash
+memo-log review                 # read-only, loopback only, random port
+memo-log review --allow-writes  # also enable approve / bounce / check actions
+```
+
+Memory cards (`preference`, `decision`, `constraint`, `convention`) are written
+by you and anchored to references:
+
+```bash
+memo-log card add --type decision --content "Prices are computed per month" --ref src/billing/plans.ts:1
+memo-log query --cards          # include scoped cards in a query
+```
+
+A Repo-check item can only be checked with evidence (`[file:line]`, a commit sha,
+`test:<name>` or `log:<hash>`), and a ticket reaches `done` only when every item
+has it: `memo-log ticket <id> check <item> "[src/a.ts:3]"`.
 
 Optional config lives in `.memolog.json`; create it with `memo-log init .`.
 
@@ -71,6 +118,7 @@ check. Nothing is inferred from prose or a model.
 
 | Command | What it does |
 |---------|--------------|
+| `memo-log` | Keyboard menu on a TTY; compact help otherwise |
 | `memo-log init [dir]` | Write a default `.memolog.json` |
 | `memo-log scan [dir]` | Generate `MEMO_LOG.md` / `MEMO_LOG.json` |
 | `memo-log session start <label>` | Snapshot a baseline |
@@ -78,6 +126,7 @@ check. Nothing is inferred from prose or a model.
 | `memo-log tickets [dir] --recent` | List tickets |
 | `memo-log inbox` | Keyboard review of open tickets |
 | `memo-log ticket <id> accept\|done\|block "reason"\|reopen` | Move a ticket |
+| `memo-log index [dir]` | Build the local SQLite index (`.memo-log/index.sqlite`) |
 | `memo-log query [dir] --category auth` | Ranked, reference-anchored slice |
 | `memo-log query [dir] --structural --file src/auth/login.ts` | Merge recent changes, category, and dependency neighbors |
 | `memo-log compact [dir] --dry-run` | Archive low-significance done tickets (no deletion) |
@@ -104,8 +153,8 @@ open → needs_review → done
 ```
 
 Every transition appends a timestamped event with actor `human` to the ticket.
-See [docs/TICKETS.md](docs/TICKETS.md) for the schema, keyboard map, and MCP
-setup.
+Tickets are JSON files under `.memo-log/tickets/`; `memo-log inbox` is the
+keyboard browser and `memo-log tickets --help` lists the filters.
 
 ### MCP server
 
@@ -135,24 +184,16 @@ memo-log mcp -C . --transport http --port 7331
 MEMOLOG_MCP_TOKEN="$(openssl rand -hex 32)" memo-log mcp -C . --transport http --host 0.0.0.0
 ```
 
-See [docs/TICKETS.md](docs/TICKETS.md) for session headers and client setup.
+The HTTP transport returns an `Mcp-Session-Id` header after `initialize`; send it
+back on later requests, and `DELETE /mcp` ends the session.
 
 The `/memo` command and `memo-log` skill in this repo teach an agent to browse
 tickets and pull context without a model call for the browse step.
 
-## VS Code / Cursor extension
+## VS Code extension
 
-Install `kaungzawthant.memo-log-vscode` from the
-[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=kaungzawthant.memo-log-vscode)
-or [Open VSX](https://open-vsx.org/extension/kaungzawthant/memo-log-vscode).
-Enable it with `memo-log.enabled = true`.
-
-- AI Memory tree and Tickets tree
-- `[Memory]` and `[Ticket]` code lenses
-- `ctrl+alt+m` scan, `ctrl+alt+o` open memory, `ctrl+alt+e` export context,
-  `ctrl+alt+s` list tickets, `ctrl+alt+t` open ticket, `ctrl+alt+r` related
-  ticket, `ctrl+alt+c` copy AI context
-- Read-only, trusted-workspace only, no network, no eval
+The VS Code extension is archived at git tag `extension-archive-v0`. Current
+human review is `memo-log` (TTY menu) and `memo-log inbox`. Agents use MCP.
 
 ## Security
 
@@ -161,8 +202,6 @@ Enable it with `memo-log.enabled = true`.
   appears.
 - Paths are checked against traversal, null bytes, and symlink escapes.
 - Files over the configured size limit are skipped with a warning.
-- The VS Code extension only allow-lists `scan` and `audit` and passes arguments
-  as arrays (`shell: false`).
 - `memo-log export` writes files; it never executes them.
 
 Full threat table and guarantees: [ADVANCED.md](ADVANCED.md#security-model).
@@ -176,12 +215,12 @@ ranked payload use `--export-context` (see [ADVANCED.md](ADVANCED.md)).
 ## Advanced usage
 
 Power-user flags, selective context, dependency graphs, docs scaffolds, runtime
-inference, the full config schema, the Rust hot path, and local development are
-in [ADVANCED.md](ADVANCED.md).
+inference, the full config schema, the optional Rust analysis core, and local
+development are in [ADVANCED.md](ADVANCED.md).
 
 ## Requirements
 
-- Node.js >= 20.0.0
+- Node.js >= 22.13.0 (the built-in `node:sqlite` index needs it)
 - Git (for the `commits` command only)
 - Rust toolchain (optional; only to build the analysis core)
 
