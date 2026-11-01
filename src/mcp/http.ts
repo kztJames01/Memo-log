@@ -20,6 +20,7 @@ import {
 } from "node:http";
 
 import { CliError, ExitCode } from "../engine/errors.js";
+import { openIndexStoreSafely } from "../engine/indexStore.js";
 import {
   handleMcpMessage,
   isJsonRpcRequest,
@@ -216,7 +217,7 @@ async function dispatch(
   return handleMcpMessage(message, context, version);
 }
 
-export function startMcpHttpServer(options: McpHttpOptions): Promise<McpHttpHandle> {
+export async function startMcpHttpServer(options: McpHttpOptions): Promise<McpHttpHandle> {
   const host = options.host ?? DEFAULT_MCP_HTTP_HOST;
   const port = options.port ?? DEFAULT_MCP_HTTP_PORT;
   const token = options.token;
@@ -231,9 +232,19 @@ export function startMcpHttpServer(options: McpHttpOptions): Promise<McpHttpHand
     );
   }
 
+  const opened =
+    options.index === undefined
+      ? await openIndexStoreSafely(options.rootDir)
+      : { store: null, warning: null };
+  if (opened.warning !== null) {
+    process.stderr.write(`WARN: ${opened.warning}\n`);
+  }
+  const index = options.index ?? opened.store ?? undefined;
   const context: ToolContext = {
     rootDir: options.rootDir,
     allowWrites: options.allowWrites === true,
+    ...(options.engine !== undefined ? { engine: options.engine } : {}),
+    ...(index !== undefined ? { index } : {}),
   };
   const sessions = createSessionStore();
 
@@ -387,6 +398,7 @@ export function startMcpHttpServer(options: McpHttpOptions): Promise<McpHttpHand
 
   return new Promise<McpHttpHandle>((resolve, reject) => {
     const onError = (error: Error): void => {
+      opened.store?.close();
       reject(
         new CliError(
           `Unable to start MCP HTTP server on ${host}:${port}: ${error.message}`,
@@ -408,6 +420,7 @@ export function startMcpHttpServer(options: McpHttpOptions): Promise<McpHttpHand
         close: () =>
           new Promise<void>((closeResolve, closeReject) => {
             server.close((error) => {
+              opened.store?.close();
               if (error) {
                 closeReject(error);
                 return;

@@ -191,9 +191,9 @@ describe("MCP Streamable HTTP transport", () => {
 
   it("refuses non-loopback binds without a token", async () => {
     const root = await makeRoot();
-    expect(() =>
+    await expect(
       startMcpHttpServer({ rootDir: root, host: "0.0.0.0", port: 0 }),
-    ).toThrow(/bearer token/i);
+    ).rejects.toThrow(/bearer token/i);
   });
 
   it("returns transport errors without crashing", async () => {

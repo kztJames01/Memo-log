@@ -7,6 +7,7 @@
 import { createInterface } from "node:readline";
 
 import { CliError } from "../engine/errors.js";
+import { openIndexStoreSafely } from "../engine/indexStore.js";
 import { callMcpTool, listMcpTools, MCP_TOOLS, type ToolContext } from "./tools.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
@@ -152,9 +153,21 @@ export async function handleMcpMessage(
 }
 
 export async function runMcpServer(options: McpServerOptions): Promise<void> {
+  // Hold one read handle for the process lifetime instead of reopening the
+  // database on every tool call. A missing index is fine; tools still read JSON.
+  const opened =
+    options.index === undefined
+      ? await openIndexStoreSafely(options.rootDir)
+      : { store: null, warning: null };
+  if (opened.warning !== null) {
+    process.stderr.write(`WARN: ${opened.warning}\n`);
+  }
+  const index = options.index ?? opened.store ?? undefined;
   const context: ToolContext = {
     rootDir: options.rootDir,
     allowWrites: options.allowWrites === true,
+    ...(options.engine !== undefined ? { engine: options.engine } : {}),
+    ...(index !== undefined ? { index } : {}),
   };
   const version = options.serverVersion ?? MEMO_LOG_VERSION;
 
@@ -164,46 +177,52 @@ export async function runMcpServer(options: McpServerOptions): Promise<void> {
     terminal: false,
   });
 
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0) {
-      continue;
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed) as unknown;
-    } catch (error) {
-      send(
-        options.output,
-        errorResponse(
-          null,
-          -32700,
-          `Parse error: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
-      continue;
-    }
-
-    if (!isRequest(parsed)) {
-      send(options.output, errorResponse(null, -32600, "Invalid JSON-RPC request."));
-      continue;
-    }
-
-    if (parsed.method === "exit") {
-      break;
-    }
-
-    try {
-      const response = await handleMcpMessage(parsed, context, version);
-      if (response !== null) {
-        send(options.output, response);
+  try {
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (trimmed.length === 0) {
+        continue;
       }
-    } catch (error) {
-      const message = error instanceof CliError || error instanceof Error
-        ? error.message
-        : String(error);
-      send(options.output, errorResponse(parsed.id ?? null, -32603, message));
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed) as unknown;
+      } catch (error) {
+        send(
+          options.output,
+          errorResponse(
+            null,
+            -32700,
+            `Parse error: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+        continue;
+      }
+
+      if (!isRequest(parsed)) {
+        send(options.output, errorResponse(null, -32600, "Invalid JSON-RPC request."));
+        continue;
+      }
+
+      if (parsed.method === "exit") {
+        break;
+      }
+
+      try {
+        const response = await handleMcpMessage(parsed, context, version);
+        if (response !== null) {
+          send(options.output, response);
+        }
+      } catch (error) {
+        const message = error instanceof CliError || error instanceof Error
+          ? error.message
+          : String(error);
+        send(options.output, errorResponse(parsed.id ?? null, -32603, message));
+      }
     }
+  } finally {
+    // Only close the handle this server opened; an injected store belongs to
+    // the caller.
+    opened.store?.close();
   }
 }

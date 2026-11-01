@@ -1,9 +1,7 @@
 // MCP tool implementations.
 //
 // Every response is derived from local files only: MEMO_LOG.json, the parse
-// cache, sessions, and tickets. No network call, model call, or shell command
-// happens here. Read-only tools return stable JSON; the single write tool
-// (`mark_checklist_item`) only acts when an agent or human explicitly calls it.
+// cache, sessions, tickets, cards, and the deterministic structural graph.
 import { z } from "zod";
 
 import { CliError, ExitCode } from "../engine/errors.js";
@@ -17,8 +15,15 @@ import {
   loadCurrentSession,
   loadSession,
 } from "../engine/sessions.js";
-import { buildQueryPayload, loadTicketList } from "../cli/query.js";
+import { buildQueryPayload, loadTicketList } from "../engine/contextQuery.js";
+import { cardsForScope, getCard, listCards, toPortableCard } from "../engine/cards.js";
+import { buildGraphContextPack, findGraphPath, queryGraph } from "../engine/graph.js";
+import { startReviewServer, type ReviewServerHandle } from "../server/reviewServer.js";
+import type { AnalysisEngine } from "../engine/rustCore.js";
+import type { IndexStore } from "../engine/indexStore.js";
+import { CardScopeSchema, CardTypeSchema } from "../types/cards.js";
 import { CategorySchema } from "../types/categories.js";
+import { GraphEdgeTypeSchema } from "../types/graph.js";
 import {
   TicketStateSchema,
   type Ticket,
@@ -31,6 +36,16 @@ export interface ToolContext {
    * `mark_checklist_item` when this is explicitly enabled.
    */
   allowWrites?: boolean | undefined;
+  /**
+   * Analysis engine configured for this process. Reported on every tool
+   * payload so agents can tell whether the Rust core was available.
+   */
+  engine?: AnalysisEngine | undefined;
+  /**
+   * Long-lived index handle owned by the server. When present, payloads carry
+   * index counts so agents can see what the local index covers.
+   */
+  index?: IndexStore | undefined;
 }
 
 const ListTicketsArgsSchema = z
@@ -55,6 +70,7 @@ const QueryContextArgsSchema = z
     audience: z.enum(["tech", "simple"]).optional(),
     structural: z.boolean().optional(),
     file: z.string().min(1).max(500).optional(),
+    includeCards: z.boolean().optional(),
   })
   .strict();
 
@@ -64,11 +80,65 @@ const SessionSummaryArgsSchema = z
   })
   .strict();
 
+const ListCardsArgsSchema = z
+  .object({
+    cardId: z.string().regex(/^C-[0-9a-f]{12}$/).optional(),
+    type: CardTypeSchema.optional(),
+    scope: CardScopeSchema.optional(),
+    file: z.string().min(1).max(500).optional(),
+    ticketId: z.string().regex(/^T-[0-9a-f]{12}$/).optional(),
+    includeReplaced: z.boolean().optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  })
+  .strict();
+
+const GetCardArgsSchema = z
+  .object({
+    cardId: z.string().regex(/^C-[0-9a-f]{12}$/),
+  })
+  .strict();
+
+const GraphQueryArgsSchema = z
+  .object({
+    seed: z.string().min(1).max(300),
+    edge_types: z.array(GraphEdgeTypeSchema).optional(),
+    edgeTypes: z.array(GraphEdgeTypeSchema).optional(),
+    depth: z.number().int().min(1).max(3).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+
+const GraphPathArgsSchema = z
+  .object({
+    from: z.string().min(1).max(300),
+    to: z.string().min(1).max(300),
+  })
+  .strict();
+
+const ContextPackArgsSchema = z
+  .object({
+    seed: z.string().min(1).max(300),
+    budget: z.number().int().min(20).max(100000).optional(),
+    depth: z.number().int().min(1).max(3).optional(),
+    reorder: z.boolean().optional(),
+  })
+  .strict();
+
+const ReviewOpenArgsSchema = z
+  .object({
+    port: z.number().int().min(0).max(65535).optional(),
+    idleMinutes: z.number().int().min(1).max(240).optional(),
+  })
+  .strict();
+
+const activeReviewHandles = new Map<string, ReviewServerHandle>();
+
 const MarkChecklistArgsSchema = z
   .object({
     ticketId: z.string().regex(/^T-[0-9a-f]{12}$/),
     item: z.string().min(1),
     status: z.enum(["pending", "done"]).optional(),
+    evidence: z.string().min(1).max(200).optional(),
   })
   .strict();
 
@@ -125,6 +195,10 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
           type: "string",
           description: "Relative target file for structural dependents/dependencies",
         },
+        includeCards: {
+          type: "boolean",
+          description: "Include scoped, size-capped user-authored memory cards (repo cards, plus folder cards matching file)",
+        },
       },
       additionalProperties: false,
     },
@@ -137,6 +211,100 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       properties: {
         sessionId: { type: "string", pattern: "^S-[0-9a-f]{12}$" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_cards",
+    description:
+      "List or retrieve user-authored memory cards (preference, decision, constraint, convention) with references and SHA-256 hashes. Pass cardId to fetch a single card, or file/ticketId for scoped resolution. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cardId: { type: "string", pattern: "^C-[0-9a-f]{12}$" },
+        type: { type: "string", enum: ["preference", "decision", "constraint", "convention"] },
+        scope: { type: "string", enum: ["repo", "folder", "ticket"] },
+        file: { type: "string" },
+        ticketId: { type: "string", pattern: "^T-[0-9a-f]{12}$" },
+        includeReplaced: { type: "boolean", default: false },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "graph_query",
+    description:
+      "Traverse the deterministic structural code-memory graph around a seed (file, symbol, ticket, card) up to depth<=3 with explainable score breakdowns (hop, edgeWeight, recency, degree). Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seed: { type: "string", description: "File path, file#symbol, ticket id, card id, or node id" },
+        edge_types: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: [
+              "imports",
+              "exports",
+              "defines",
+              "references",
+              "touched_by_commit",
+              "changed_in",
+              "ticket_to_done_when_to_evidence",
+              "card_replaces_card",
+              "has_card",
+              "depends_on",
+            ],
+          },
+        },
+        depth: { type: "integer", minimum: 1, maximum: 3, default: 2 },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
+      },
+      required: ["seed"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "graph_path",
+    description:
+      "Find the deterministic shortest path between two graph nodes or references (`from` -> `to`). Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string" },
+        to: { type: "string" },
+      },
+      required: ["from", "to"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "context_pack",
+    description:
+      "Build a ranked, token-budgeted, LongContextReordered pack of references and scoped memory cards around a seed node, reporting used tokens and what was cut. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        seed: { type: "string" },
+        budget: { type: "integer", minimum: 20, maximum: 100000, default: 1200 },
+        depth: { type: "integer", minimum: 1, maximum: 3, default: 2 },
+        reorder: { type: "boolean", default: true },
+      },
+      required: ["seed"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "review_open",
+    description:
+      "Start (or reuse) the local 127.0.0.1 review server and return the tokenized URL so the user or IDE integrated browser can open it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        port: { type: "integer", minimum: 0, maximum: 65535 },
+        idleMinutes: { type: "integer", minimum: 1, maximum: 240, default: 30 },
       },
       additionalProperties: false,
     },
@@ -154,6 +322,10 @@ export const MCP_WRITE_TOOLS: readonly McpToolDefinition[] = [
         ticketId: { type: "string", pattern: "^T-[0-9a-f]{12}$" },
         item: { type: "string", description: "Checklist item id (C-...) or 1-based index" },
         status: { type: "string", enum: ["pending", "done"], default: "done" },
+        evidence: {
+          type: "string",
+          description: "Required when marking done: [file:line], commit sha, test:<name>, or log:<hash>",
+        },
       },
       required: ["ticketId", "item"],
       additionalProperties: false,
@@ -222,7 +394,24 @@ function parseArgs<T>(schema: z.ZodType<T>, args: unknown): T {
   return parsed.data;
 }
 
+/**
+ * Every tool payload carries `engine`, the analysis engine this server would
+ * use. It is `ts` unless a Rust binary was explicitly discovered.
+ */
 export async function callMcpTool(
+  name: string,
+  args: unknown,
+  context: ToolContext,
+): Promise<Record<string, unknown>> {
+  const payload = await callMcpToolPayload(name, args, context);
+  return {
+    ...payload,
+    engine: context.engine ?? "ts",
+    ...(context.index !== undefined ? { index: context.index.status() } : {}),
+  };
+}
+
+async function callMcpToolPayload(
   name: string,
   args: unknown,
   context: ToolContext,
@@ -262,6 +451,7 @@ export async function callMcpTool(
         ...(parsed.kind !== undefined ? { kind: parsed.kind } : {}),
         ...(parsed.file !== undefined ? { file: parsed.file } : {}),
         structural: parsed.structural === true,
+        includeCards: parsed.includeCards === true,
         limit: parsed.limit ?? 20,
         audience: parsed.audience ?? "tech",
         weights: loaded.config.ranking.weights,
@@ -295,6 +485,137 @@ export async function callMcpTool(
       };
     }
 
+    case "list_cards": {
+      const parsed = parseArgs(ListCardsArgsSchema, args);
+      if (parsed.cardId !== undefined) {
+        const found = getCard(context.rootDir, parsed.cardId);
+        if (!found) {
+          throw new CliError(`Card not found: ${parsed.cardId}`, ExitCode.ConfigError);
+        }
+        return {
+          kind: "memo-log-mcp-card",
+          schema: 1,
+          card: { ...found, hash: toPortableCard(found).hash },
+        };
+      }
+      const limit = parsed.limit ?? 20;
+      const scoped =
+        parsed.file !== undefined || parsed.ticketId !== undefined
+          ? cardsForScope(
+              context.rootDir,
+              {
+                ...(parsed.file !== undefined ? { file: parsed.file } : {}),
+                ...(parsed.ticketId !== undefined ? { ticketId: parsed.ticketId } : {}),
+              },
+              limit,
+            ).filter((card) =>
+              (parsed.type === undefined || card.type === parsed.type) &&
+              (parsed.scope === undefined || card.scope === parsed.scope),
+            )
+          : listCards(context.rootDir, {
+              ...(parsed.type !== undefined ? { type: parsed.type } : {}),
+              ...(parsed.scope !== undefined ? { scope: parsed.scope } : {}),
+              includeReplaced: parsed.includeReplaced === true,
+            }).slice(0, limit);
+      return {
+        kind: "memo-log-mcp-cards",
+        schema: 1,
+        cards: scoped.map(toPortableCard),
+      };
+    }
+
+    case "get_card": {
+      const parsed = parseArgs(GetCardArgsSchema, args);
+      const found = getCard(context.rootDir, parsed.cardId);
+      if (!found) {
+        throw new CliError(`Card not found: ${parsed.cardId}`, ExitCode.ConfigError);
+      }
+      return {
+        kind: "memo-log-mcp-card",
+        schema: 1,
+        card: { ...found, hash: toPortableCard(found).hash },
+      };
+    }
+
+    case "graph_query": {
+      const parsed = parseArgs(GraphQueryArgsSchema, args);
+      const edgeTypes = parsed.edge_types ?? parsed.edgeTypes;
+      return queryGraph({
+        rootDir: context.rootDir,
+        seed: parsed.seed,
+        ...(edgeTypes !== undefined ? { edgeTypes } : {}),
+        ...(parsed.depth !== undefined ? { depth: parsed.depth } : {}),
+        ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+      }) as unknown as Record<string, unknown>;
+    }
+
+    case "graph_path": {
+      const parsed = parseArgs(GraphPathArgsSchema, args);
+      return findGraphPath({
+        rootDir: context.rootDir,
+        from: parsed.from,
+        to: parsed.to,
+      }) as unknown as Record<string, unknown>;
+    }
+
+    case "context_pack": {
+      const parsed = parseArgs(ContextPackArgsSchema, args);
+      return buildGraphContextPack({
+        rootDir: context.rootDir,
+        seed: parsed.seed,
+        ...(parsed.budget !== undefined ? { budget: parsed.budget } : {}),
+        ...(parsed.depth !== undefined ? { depth: parsed.depth } : {}),
+        ...(parsed.reorder !== undefined ? { reorder: parsed.reorder } : {}),
+      }) as unknown as Record<string, unknown>;
+    }
+
+    case "review_open": {
+      const parsed = parseArgs(ReviewOpenArgsSchema, args);
+      const existing = activeReviewHandles.get(context.rootDir);
+      const wantWrites = context.allowWrites === true;
+      if (existing && existing.server.listening && existing.allowWrites === wantWrites) {
+        return {
+          kind: "memo-log-mcp-review-open",
+          schema: 1,
+          url: existing.url,
+          inboxUrl: `http://${existing.host}:${existing.port}/t/${existing.token}/inbox`,
+          graphUrl: `http://${existing.host}:${existing.port}/t/${existing.token}/graph`,
+          host: existing.host,
+          port: existing.port,
+          allowWrites: existing.allowWrites,
+        };
+      }
+      if (existing) {
+        await existing.close();
+        if (activeReviewHandles.get(context.rootDir) === existing) {
+          activeReviewHandles.delete(context.rootDir);
+        }
+      }
+      const handle = await startReviewServer({
+        rootDir: context.rootDir,
+        ...(parsed.port !== undefined ? { port: parsed.port } : {}),
+        allowWrites: context.allowWrites === true,
+        idleTimeoutMs: (parsed.idleMinutes ?? 30) * 60 * 1000,
+      });
+      handle.server.unref();
+      activeReviewHandles.set(context.rootDir, handle);
+      void handle.closed.then(() => {
+        if (activeReviewHandles.get(context.rootDir) === handle) {
+          activeReviewHandles.delete(context.rootDir);
+        }
+      });
+      return {
+        kind: "memo-log-mcp-review-open",
+        schema: 1,
+        url: handle.url,
+        inboxUrl: `http://${handle.host}:${handle.port}/t/${handle.token}/inbox`,
+        graphUrl: `http://${handle.host}:${handle.port}/t/${handle.token}/graph`,
+        host: handle.host,
+        port: handle.port,
+        allowWrites: context.allowWrites === true,
+      };
+    }
+
     case "mark_checklist_item": {
       if (context.allowWrites !== true) {
         throw new CliError(
@@ -308,6 +629,7 @@ export async function callMcpTool(
         ticketId: parsed.ticketId,
         item: parsed.item,
         status: parsed.status ?? "done",
+        evidence: parsed.evidence,
       });
       return {
         kind: "memo-log-mcp-checklist-update",

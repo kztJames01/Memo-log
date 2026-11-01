@@ -180,6 +180,11 @@ describe("MCP server", () => {
       "get_ticket",
       "query_context",
       "get_session_summary",
+      "list_cards",
+      "graph_query",
+      "graph_path",
+      "context_pack",
+      "review_open",
     ]);
 
     const listPayload = JSON.parse(
@@ -263,7 +268,16 @@ describe("MCP server", () => {
           method: "tools/call",
           params: {
             name: "mark_checklist_item",
-            arguments: { ticketId, item: itemId, status: "done" },
+            arguments: { ticketId, item: itemId, status: "done", evidence: "[src/auth/login.ts:1]" },
+          },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "mark_checklist_item",
+            arguments: { ticketId, item: "2", status: "done" },
           },
         },
       ],
@@ -280,6 +294,8 @@ describe("MCP server", () => {
     expect(markPayload.changed).toBe(true);
     expect(markPayload.item.status).toBe("done");
     expect(loadTicket(root, ticketId)?.checklist[0]?.status).toBe("done");
+    expect(loadTicket(root, ticketId)?.checklist[0]?.evidence).toBe("[src/auth/login.ts:1]");
+    expect((byId.get(3)?.result as { isError?: boolean } | undefined)?.isError ?? true).toBe(true);
   });
 
   it("returns protocol errors without crashing", async () => {
@@ -306,8 +322,8 @@ describe("MCP server", () => {
     expect(invalidArgs.isError).toBe(true);
   });
 
-  it("keeps the full MCP surface at six tools or fewer", () => {
-    expect(MCP_TOOLS.length).toBeLessThanOrEqual(6);
+  it("keeps the full MCP surface bounded and unique across Phase F + G tools", () => {
+    expect(MCP_TOOLS.length).toBeLessThanOrEqual(10);
     expect(new Set(MCP_TOOLS.map((tool) => tool.name)).size).toBe(MCP_TOOLS.length);
   });
 });
