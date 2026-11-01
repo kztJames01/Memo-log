@@ -26,6 +26,17 @@ const debugBinary = path.join(repoRoot, "rust", "target", "debug", "memolog-core
 const releaseBinary = path.join(repoRoot, "rust", "target", "release", "memolog-core");
 const binary = existsSync(debugBinary) ? debugBinary : releaseBinary;
 const hasBinary = existsSync(binary);
+const requireRust = process.env["MEMOLOG_REQUIRE_RUST"] === "1";
+
+if (!hasBinary) {
+  const message =
+    "Rust core integration tests are SKIPPED because no memolog-core binary was found. " +
+    "Build it with `npm run rust:build`, or set MEMOLOG_REQUIRE_RUST=1 to fail instead.";
+  if (requireRust) {
+    throw new Error(message);
+  }
+  console.warn(`WARN: ${message}`);
+}
 
 const options = {
   mode: "auto" as const,

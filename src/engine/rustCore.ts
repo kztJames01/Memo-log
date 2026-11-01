@@ -22,6 +22,9 @@ import type { ImpactWeights } from "../types/ranking.js";
 export const RUST_CORE_BINARY = "memolog-core";
 export const RUST_CORE_TIMEOUT_MS = 30_000;
 
+/** Engine that actually produced a result. `rust` always means the binary ran. */
+export type AnalysisEngine = "ts" | "rust";
+
 export function rustCoreBinaryName(): string {
   return process.platform === "win32" ? `${RUST_CORE_BINARY}.exe` : RUST_CORE_BINARY;
 }
@@ -379,21 +382,43 @@ function toBreakingChange(change: z.infer<typeof RustBreakingChangeSchema>): Bre
   };
 }
 
+export interface BreakingChangesResult {
+  /** `rust` only when the Rust binary returned a validated result. */
+  engine: AnalysisEngine;
+  changes: BreakingChange[];
+}
+
 /**
  * Prefer the Rust structural diff when available, otherwise use the TypeScript
  * implementation. Both consume the same persisted state shape, so switching
  * engines cannot change what facts are considered.
  */
+export function detectBreakingChangesWithEngine(
+  previousState: StateV2 | null,
+  extracts: readonly AstExtract[],
+  options: RustCoreOptions = {},
+): BreakingChangesResult {
+  const output = rustStructuralDiff(previousState, extracts, options);
+  if (output === null) {
+    return { engine: "ts", changes: detectBreakingChangesFallback(previousState, extracts) };
+  }
+  return { engine: "rust", changes: output.breakingChanges.map(toBreakingChange) };
+}
+
 export function detectBreakingChangesWithRust(
   previousState: StateV2 | null,
   extracts: readonly AstExtract[],
   options: RustCoreOptions = {},
 ): BreakingChange[] {
-  const output = rustStructuralDiff(previousState, extracts, options);
-  if (output === null) {
-    return detectBreakingChangesFallback(previousState, extracts);
-  }
-  return output.breakingChanges.map(toBreakingChange);
+  return detectBreakingChangesWithEngine(previousState, extracts, options).changes;
+}
+
+/**
+ * Engine that would handle the next structural diff call. This is a discovery
+ * check only; `detectBreakingChangesWithEngine` reports what actually ran.
+ */
+export function resolveAnalysisEngine(options: RustCoreOptions = {}): AnalysisEngine {
+  return findRustCoreBinary(options) === null ? "ts" : "rust";
 }
 
 export interface RustFileStateParity {

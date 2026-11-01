@@ -1,8 +1,8 @@
 [package]
 name = "memolog-core"
-version = "0.1.0"
+version = "1.0.2"
 edition = "2021"
-description = "Deterministic analysis hot path for memo-log (walk, hash, structural diff, ranking)"
+description = "Optional Rust analysis core for memo-log (walk, hash, structural diff, ranking)"
 license = "MIT"
 
 [lib]

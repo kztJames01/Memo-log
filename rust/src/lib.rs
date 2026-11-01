@@ -376,13 +376,9 @@ fn glob_match_bytes(pattern: &[u8], text: &[u8]) -> bool {
                 false
             }
         }
-        b'?' => {
-            !text.is_empty() && text[0] != b'/' && glob_match_bytes(&pattern[1..], &text[1..])
-        }
+        b'?' => !text.is_empty() && text[0] != b'/' && glob_match_bytes(&pattern[1..], &text[1..]),
         character => {
-            !text.is_empty()
-                && text[0] == character
-                && glob_match_bytes(&pattern[1..], &text[1..])
+            !text.is_empty() && text[0] == character && glob_match_bytes(&pattern[1..], &text[1..])
         }
     }
 }
@@ -582,8 +578,8 @@ pub fn walk(request: WalkRequest) -> Result<WalkOutput, String> {
             .par_iter()
             .map(|file| {
                 let absolute = root.join(&file.path);
-                let bytes = fs::read(&absolute)
-                    .map_err(|error| format!("{}: {error}", file.path))?;
+                let bytes =
+                    fs::read(&absolute).map_err(|error| format!("{}: {error}", file.path))?;
                 let mut hasher = Sha256::new();
                 hasher.update(&bytes);
                 Ok(format!("{:x}", hasher.finalize()))
@@ -839,7 +835,10 @@ pub fn rank(request: RankRequest) -> RankOutput {
         .into_iter()
         .map(|entry| {
             let kind = entry.kind.clone().unwrap_or_else(|| "other".to_string());
-            let change_type = entry.change_type.clone().unwrap_or_else(|| "UNKNOWN".to_string());
+            let change_type = entry
+                .change_type
+                .clone()
+                .unwrap_or_else(|| "UNKNOWN".to_string());
             let change_size = if entry.max_entries_in_file > 0 {
                 clamp01(entry.entries_in_file as f64 / entry.max_entries_in_file as f64)
             } else {
@@ -941,10 +940,7 @@ mod tests {
                 signature: Some("function login(email)".to_string()),
             },
         );
-        previous_files.insert(
-            "src/auth.ts".to_string(),
-            PreviousFile { exports },
-        );
+        previous_files.insert("src/auth.ts".to_string(), PreviousFile { exports });
 
         let output = structural_diff(StructuralDiffRequest {
             previous: Some(PreviousState {
@@ -967,10 +963,7 @@ mod tests {
 
     #[test]
     fn walk_is_deterministic_and_hashes() {
-        let root = std::env::temp_dir().join(format!(
-            "memolog-core-test-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("memolog-core-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
         let mut file = fs::File::create(root.join("src/a.ts")).unwrap();
