@@ -12,7 +12,6 @@ npm run lint
 npm test
 npm run build
 npm run release:check
-npm run ext:build
 ```
 
 CI runs the same critical subset on every pull request
@@ -21,10 +20,10 @@ the ML-D5 checks:
 
 | Check | What it proves |
 |-------|----------------|
-| `zero-network` | No outbound `fetch`, `node:http(s)`, `node:net/tls/dgram`, `axios`, `undici`, `XMLHttpRequest`, or `WebSocket` in `src/` or the extension. `node:http` is allowed only in `src/mcp/http.ts` for the opt-in inbound MCP listener |
+| `zero-network` | No outbound `fetch`, `node:http(s)`, `node:net/tls/dgram`, `axios`, `undici`, `XMLHttpRequest`, or `WebSocket` in `src/`. `node:http` is allowed only for the inbound MCP and review listeners. `node:net` is allowed only in `src/engine/serve.ts` for the loopback or Unix-socket coordinator |
 | `determinism` | Two independent trees with identical inputs produce identical `MEMO_LOG.json` / `.md` (volatile timestamps normalized); ticket rendering is stable |
 | `references` | Every ticket checklist item and query entry carries a `[file:line]` reference and is marked verified |
-| `security` | Parent traversal and null bytes are rejected; the extension declares `untrustedWorkspaces.supported = false`, contains no `eval`/`new Function`, and still allow-lists only `scan`/`audit` |
+| `security` | Parent traversal and null bytes are rejected; `src/` contains no `eval` / `new Function` |
 | `schema` | Generated `MEMO_LOG.json` validates, tickets validate against `TicketSchema`, `.memolog.json` is an object |
 | `quiet-mode` | `memo-log scan --quiet` exits 0 and writes nothing to stdout |
 
@@ -50,27 +49,22 @@ the ML-D5 checks:
 - [ ] `memo-log export github . --out /tmp/issues` writes drafts, `index.json`,
       and `gh-commands.sh`; verify memo-log did **not** run `gh` or touch the
       network.
+- [ ] `memo-log` with no arguments opens the keyboard menu in a real TTY and
+      prints compact help when stdin is not a TTY.
 - [ ] `memo-log session detect` lists only known local marker files.
 - [ ] `memo-log session hooks claude-code` prints a snippet and writes nothing.
-- [ ] VS Code extension builds (`npm run ext:build`), the Tickets view appears,
-      and every documented shortcut is registered.
-- [ ] Run the extension in an untrusted workspace: it stays inert.
 - [ ] No generated fixture artifacts (`.memo-log/`, `MEMO_LOG_CONTEXT.*`,
       export dirs) are staged in the release commit.
 
 ## Versioning and publishing
 
 1. Update `CHANGELOG.md` and bump `package.json` (`version`).
-2. Bump `packages/vscode-extension/package.json` and its `CHANGELOG.md` when the
-   extension changed.
-3. Commit, tag, and push:
+2. Commit, tag, and push:
    ```bash
    git tag v1.0.2
    git push origin main --tags
    ```
-4. Publish the CLI (`npm publish`) and the extension
-   (`npm run ext:package`, then upload the `.vsix` or let the publish workflow
-   run).
+3. Publish the CLI with `npm publish`.
 
 ## Non-negotiables
 

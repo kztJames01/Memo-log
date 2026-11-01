@@ -123,8 +123,10 @@ Scaffolds contain only facts already present in persisted state plus explicit
 `TODO(human)` placeholders. Re-running the same diff is a no-op; a different diff
 appends a new block and preserves human edits.
 
-See [docs/DEPENDENCY_GRAPH.md](docs/DEPENDENCY_GRAPH.md) for resolution rules and
-example output.
+The graph is built only from parsed relative imports: an import resolves to a
+file the scan already parsed, or it is omitted. There is no package.json lookup,
+no heuristic resolution, and no network access. `MEMO_LOG_DEPS.md` contains the
+Mermaid graph plus file and edge counts.
 
 ## `changelog`
 
@@ -361,14 +363,51 @@ Documentation coverage is configured separately:
 }
 ```
 
-`rustCore` accepts `off`, `auto` (default), or `required`. See
-[docs/RUST_CORE.md](docs/RUST_CORE.md).
+`rustCore` accepts `off`, `auto` (default), or `required`. The section below
+covers discovery and status.
+
+## Local SQLite index
+
+`memo-log index [dir]` builds a deterministic SQLite index beside the existing
+JSON state:
+
+```bash
+memo-log index . --json
+```
+
+The database is `.memo-log/index.sqlite` (WAL mode). It stores files, parsed
+symbols, import/define edges, the content-addressed parse cache, and a
+monotonic `log` table. `PRAGMA user_version` is the schema version. Re-running
+the command reports only added, modified, or removed files; unchanged files
+keep their original `updated_seq`.
+
+```bash
+memo-log index .                 # human summary
+memo-log index . --json          # deterministic machine-readable changes
+memo-log index . --since HEAD~1  # filter reported changes to one git range
+memo-log index . --rebuild       # re-read every file
+```
+
+Warm runs trust a stored size + mtime hint to skip reading unchanged files, then
+reuse their facts from the parse cache. The hint is local-only and never part of
+the reported output; content hashes still decide what counts as a change. Use
+`--rebuild` if a tool rewrites a file without changing its size or mtime.
+
+`--since` filters the report; the index still walks the whole tree so removals
+and unresolved imports stay correct. The JSON payload includes `engine` (`ts`
+today; a future Rust engine must write the same schema) and the database path.
+The index is a derived artifact: delete it and rebuild at any time.
+
+`memo-log mcp` opens the index once and holds the read handle for the process
+lifetime. Tool payloads then include `index` (`schema`, `files`, `symbols`,
+`edges`, `last_seq`); without an index the field is omitted and tools read the
+existing JSON state.
 
 ## Optional Rust analysis core
 
-The TypeScript pipeline is complete on its own. For large repositories you can
-enable the Rust hot path, which performs the concurrent directory walk, SHA-256
-hashing, structural diff, and ranking:
+The TypeScript pipeline is complete on its own. An optional Rust binary adds a
+structural-diff engine; its concurrent walk, SHA-256 hashing, and ranking
+operations are experimental and are not used by the scan pipeline:
 
 ```bash
 cargo build --release --manifest-path rust/Cargo.toml
@@ -390,8 +429,11 @@ npm run benchmark:rust -- . 5
 ```
 
 On this repository (release build, 1,300 files) the walk + SHA-256 pass measured
-**~4.7× faster** than the Node baseline with identical paths and hashes. Numbers
-vary by filesystem and file count.
+**~4.7× faster** than the Node baseline with identical paths and hashes. This is
+not a scan benchmark: it measures a path `scan` does not use. Numbers vary by
+filesystem and file count. The Rust core is implemented but not shipped as a
+prebuilt binary: only the structural diff is wired into `scan`, `changelog`, and
+`session end`, and published users run the TypeScript path.
 
 ## Security model
 
