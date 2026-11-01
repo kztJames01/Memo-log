@@ -9,6 +9,7 @@ export function formatScanHelp(tier: "happy" | "advanced" | "experimental"): str
     "  -f, --format <format>   both (default) | md | json",
     "  -w, --watch             live rescan; prompts once to allow file watching",
     "  -q, --quiet             suppress warnings (CI)",
+    "  --verbose               print the analysis engine and scan details",
     "  --help-advanced         power-user flags",
     "  --help-experimental     experimental flags",
   ];
