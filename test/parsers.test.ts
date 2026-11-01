@@ -292,6 +292,19 @@ describe("parseFile", () => {
     expect(result.warnings.some((w) => w.includes("Large file"))).toBe(true);
   });
 
+  it("should extract exports via regex fallback for files between 512KB and 2MB", async () => {
+    const content = `export const sentinel = 42;\n${"// padding\n".repeat(60_000)}`;
+    const size = Buffer.byteLength(content, "utf8");
+    expect(size).toBeGreaterThan(512 * 1024);
+    expect(size).toBeLessThan(PARSER_LIMITS.MAX_FILE_SIZE_BYTES);
+
+    const result = await parseFile("large-valid.ts", content, size);
+
+    expect(result.usedFallback).toBe(true);
+    expect(result.exports.map((e) => e.name)).toEqual(["sentinel"]);
+    expect(result.warnings.some((w) => w.includes("PARSE_FALLBACK_SKIPPED"))).toBe(false);
+  });
+
   it("should produce deterministic output", async () => {
     const content = "export const x = 1;";
 

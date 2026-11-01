@@ -47,6 +47,8 @@ export interface ManifestFileEntry {
   absolutePath: string;
   relativePath: string;
   sizeBytes: number;
+  /** Modification time from the walk; used only as an incremental-read hint. */
+  mtimeMs: number;
 }
 
 export interface ScanManifest {

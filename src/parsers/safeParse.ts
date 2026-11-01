@@ -1,14 +1,15 @@
 // regex fallback parser with bounded behavior.
-import type {
-  Export,
-  ExportKind,
-  ExtractionResult,
-  Import,
-  JsDocBlock,
-  Signature,
+import {
+  PARSER_LIMITS,
+  type Export,
+  type ExportKind,
+  type ExtractionResult,
+  type Import,
+  type JsDocBlock,
+  type Signature,
 } from "./types.js";
 
-const MAX_REGEX_CONTENT_BYTES = 512 * 1024;
+const MAX_REGEX_CONTENT_BYTES = PARSER_LIMITS.MAX_FILE_SIZE_BYTES;
 const MAX_REGEX_LINE_LENGTH = 16 * 1024;
 
 // regex patterns for export extraction.

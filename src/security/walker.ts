@@ -268,7 +268,8 @@ export async function walkDirectory(options: DirectoryWalkerOptions): Promise<Sc
           entries.push({
             absolutePath: path.join(rootPath, relativePath),
             relativePath,
-            sizeBytes: linkedStats.size
+            sizeBytes: linkedStats.size,
+            mtimeMs: linkedStats.mtimeMs
           });
         }
 
@@ -322,7 +323,8 @@ export async function walkDirectory(options: DirectoryWalkerOptions): Promise<Sc
         entries.push({
           absolutePath: path.join(rootPath, relativePath),
           relativePath,
-          sizeBytes: fileStats.size
+          sizeBytes: fileStats.size,
+          mtimeMs: fileStats.mtimeMs
         });
       }
     }

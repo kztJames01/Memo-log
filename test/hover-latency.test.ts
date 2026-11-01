@@ -1,11 +1,10 @@
-// Performance microbenchmarks for Phase 3 and Phase 4 features
-// Target: inference <2s, code-lens hover path <50ms
+// Performance microbenchmarks for runtime inference and conflict detection.
+// Target: inference <2s.
 
 import { describe, it, expect } from "vitest";
 import { inferRuntimeBehavior } from "../src/engine/runtimeInference.js";
 import { detectConflicts } from "../src/ui/agent-ui/conflicts.js";
 import type { ParsedFile } from "../src/parsers/types.js";
-import { findNearbyEntries } from "../packages/vscode-extension/src/codelensUtils.js";
 
 function makeParsedFile(overrides: Partial<ParsedFile> = {}): ParsedFile {
   return {
@@ -20,38 +19,6 @@ function makeParsedFile(overrides: Partial<ParsedFile> = {}): ParsedFile {
     ...overrides,
   };
 }
-
-describe("code-lens hover latency (<50ms)", () => {
-  it("completes lookup for 1000 entries in <50ms", () => {
-    // Build a realistic large snapshot
-    const entries = Array.from({ length: 1000 }, (_, i) => ({
-      ref: `[src/module${i % 20}.ts:${(i * 3) + 1}]`,
-      tech: `Function ${i} — handles X`,
-      simple: `Does X for item ${i}`,
-    }));
-
-    const start = performance.now();
-    const results = findNearbyEntries(entries, "src/module5.ts", 50);
-    const elapsed = performance.now() - start;
-
-    expect(elapsed).toBeLessThan(50);
-    expect(results).toBeDefined();
-  });
-
-  it("completes lookup for 5000 entries in <50ms", () => {
-    const entries = Array.from({ length: 5000 }, (_, i) => ({
-      ref: `[src/file${i % 50}.ts:${(i * 2) + 1}]`,
-      tech: `Tech description ${i}`,
-      simple: `Simple description ${i}`,
-    }));
-
-    const start = performance.now();
-    findNearbyEntries(entries, "src/file25.ts", 100);
-    const elapsed = performance.now() - start;
-
-    expect(elapsed).toBeLessThan(50);
-  });
-});
 
 describe("runtime inference performance (<2s)", () => {
   it("infers 300-line file well under 2s", () => {

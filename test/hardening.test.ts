@@ -17,7 +17,7 @@ function writeState(rootDir: string, files: Record<string, { hash: string; finge
   );
 }
 
-describe("phase4 hardening stress", () => {
+describe("hardening stress", () => {
   it("detectConflicts handles many exports deterministically", () => {
     const agentA = Array.from({ length: 80 }, (_, i) => ({
       path: `src/f${i}.ts`,
