@@ -8,7 +8,22 @@ import { cardHash, cardsForScope } from "../engine/cards.js";
 import { buildQueryPayload, loadExtractsFromCache } from "../engine/contextQuery.js";
 import { detectBreakingChanges, loadState } from "../engine/diff.js";
 import { buildGraph, renderGraphMermaid } from "../engine/graph.js";
+import {
+  EMPTY_REVIEW_FILTERS,
+  REVIEW_QUEUE_ORDER,
+  REVIEW_STATE_LABEL,
+  REVIEW_STATE_ORDER,
+  filterReviewTickets,
+  reviewCategoriesOf,
+  reviewCommitCount,
+  reviewPriorityOf,
+  reviewPrimaryRef,
+  sortReviewTickets,
+  type ReviewFilters,
+  type ReviewPriority,
+} from "../engine/reviewModel.js";
 import { checklistProgress, readActivity } from "../engine/ticketCommands.js";
+import type { AttributionSpan } from "../engine/attribution.js";
 import type { Card } from "../types/cards.js";
 import type { Ticket, TicketState } from "../types/ticket.js";
 
@@ -19,6 +34,7 @@ export interface PageContext {
   allowWrites: boolean;
   tickets: readonly Ticket[];
   cards: readonly Card[];
+  attributions?: readonly AttributionSpan[] | undefined;
   projectName: string;
   /** Path of the scan snapshot used by the Context page. */
   jsonPath: string;
@@ -26,13 +42,16 @@ export interface PageContext {
   active: "inbox" | "context" | "board" | "cards" | "graph" | "ticket";
 }
 
-export interface TicketFilters {
-  q: string;
-  priority: string;
-  category: string;
-}
+export type TicketFilters = ReviewFilters;
+export type Priority = ReviewPriority;
 
-export const EMPTY_TICKET_FILTERS: TicketFilters = { q: "", priority: "", category: "" };
+export const EMPTY_TICKET_FILTERS = EMPTY_REVIEW_FILTERS;
+export const STATE_LABEL = REVIEW_STATE_LABEL;
+export const STATE_ORDER = REVIEW_STATE_ORDER;
+export const priorityOf = reviewPriorityOf;
+export const sortTickets = sortReviewTickets;
+export const filterTickets = filterReviewTickets;
+const categoriesOf = reviewCategoriesOf;
 
 export function esc(value: unknown): string {
   return String(value)
@@ -43,59 +62,13 @@ export function esc(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-export const STATE_LABEL: Record<TicketState, string> = {
-  open: "Open",
-  needs_review: "In review",
-  blocked: "Blocked",
-  done: "Done",
-};
-
-export const STATE_ORDER: readonly TicketState[] = ["open", "needs_review", "blocked", "done"];
-const QUEUE_ORDER: readonly TicketState[] = ["needs_review", "open", "blocked", "done"];
+const QUEUE_ORDER = REVIEW_QUEUE_ORDER;
 const QUEUE_HEADING: Record<TicketState, string> = {
   open: "Open",
   needs_review: "Needs review",
   blocked: "Blocked — needs you",
   done: "Done",
 };
-
-export type Priority = "urgent" | "high" | "medium" | "low";
-
-export function priorityOf(ticket: Ticket): Priority {
-  if (ticket.impactScore >= 0.75) return "urgent";
-  if (ticket.impactScore >= 0.5) return "high";
-  if (ticket.impactScore >= 0.25) return "medium";
-  return "low";
-}
-
-export function sortTickets(tickets: readonly Ticket[]): Ticket[] {
-  return [...tickets].sort(
-    (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
-  );
-}
-
-function categoriesOf(ticket: Ticket): string[] {
-  return [...new Set(ticket.changes.map((change) => change.category))].sort();
-}
-
-export function filterTickets(tickets: readonly Ticket[], filters: TicketFilters): Ticket[] {
-  const query = filters.q.trim().toLowerCase();
-  return tickets.filter((ticket) => {
-    if (filters.priority.length > 0 && priorityOf(ticket) !== filters.priority) return false;
-    if (filters.category.length > 0 && !categoriesOf(ticket).includes(filters.category)) return false;
-    if (query.length === 0) return true;
-    const haystack = [
-      ticket.id,
-      ticket.title,
-      ticket.summary,
-      ticket.label ?? "",
-      ticket.sessionId ?? "",
-      ...categoriesOf(ticket),
-      ...ticket.changes.map((change) => change.path),
-    ].join("\n").toLowerCase();
-    return haystack.includes(query);
-  });
-}
 
 function day(iso: string): string {
   return iso.slice(0, 10);
@@ -113,19 +86,11 @@ function shortRef(ref: string): string {
     : clean;
 }
 
-function primaryRef(ticket: Ticket): string {
-  const firstCheck = ticket.checklist[0]?.ref;
-  if (firstCheck !== undefined && firstCheck.length > 0) return stripBrackets(firstCheck);
-  const firstChange = ticket.changes[0]?.path;
-  return firstChange !== undefined ? `${firstChange}:1` : "no file changes";
-}
+const primaryRef = reviewPrimaryRef;
+const commitCount = reviewCommitCount;
 
-function commitCount(ticket: Ticket): number {
-  return ticket.artifacts.filter((artifact) => artifact.kind === "commit").length;
-}
-
-function bar(done: number, total: number, wide = false): string {
-  return `<progress class="bar${wide ? " wide" : ""}" value="${done}" max="${Math.max(total, 1)}" aria-label="${done} of ${total} Repo-check items verified">${done}/${total}</progress>`;
+function bar(done: number, total: number, label: string, wide = false): string {
+  return `<progress class="bar${wide ? " wide" : ""}" value="${done}" max="${Math.max(total, 1)}" aria-label="${done} of ${total} ${esc(label)} verified">${done}/${total}</progress>`;
 }
 
 function formOpen(ctx: PageContext, ticketId: string, action: string): string {
@@ -182,7 +147,7 @@ export function layout(ctx: PageContext, crumb: string, body: string, search = "
 <link rel="stylesheet" href="${esc(ctx.base)}app.css"></head>
 <body data-base="${esc(ctx.base)}"><a class="skip" href="#main">Skip to content</a>
 <header class="brandbar"><a class="brand" href="${esc(ctx.base)}inbox" aria-label="memo-log review inbox"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>memo-log</span></a><span class="brand-tag">FIELD MANUAL / LOCAL REVIEW</span><div class="brand-right"><span class="local-ready"><i aria-hidden="true"></i>LOCAL / READY</span><span class="mode ${ctx.allowWrites ? "rw" : "ro"}">${ctx.allowWrites ? "WRITES ENABLED" : "READ-ONLY"}</span><button class="help-button" type="button" data-help aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button></div></header>
-<div class="app-body"><details class="sidebar"><summary><span>${esc(ctx.projectName)}</span><span>${esc(crumb)}</span></summary><div class="sidebar-body"><div class="project"><span>PROJECT / LOCAL</span><strong>${esc(ctx.projectName)}</strong></div><form class="global-search" method="get" action="${esc(ctx.base)}board" role="search"><label for="ticket-search">Search tickets</label><div><input id="ticket-search" type="search" name="q" value="${esc(search)}" placeholder="ID, title, path…" maxlength="200"><kbd aria-hidden="true">⌘K</kbd></div></form><nav class="side-nav" aria-label="Views">${nav}</nav><div class="local-card"><div><span>REVIEW BIND</span><strong>127.0.0.1</strong></div><div><span>IDLE TIMEOUT</span><strong>Enabled</strong></div><div><span>NETWORK</span><strong>0 outbound calls</strong></div></div></div></details><div class="main-column"><div class="viewbar"><span class="breadcrumb">${esc(ctx.projectName)} <i>/</i> ${esc(crumb)}</span>${need}</div><main class="content" id="main">${flash}${body}</main></div></div>
+<div class="app-body"><details class="sidebar" open><summary><span>${esc(ctx.projectName)}</span><span>${esc(crumb)}</span></summary><div class="sidebar-body"><div class="project"><span>PROJECT / LOCAL</span><strong>${esc(ctx.projectName)}</strong></div><form class="global-search" method="get" action="${esc(ctx.base)}board" role="search"><label for="ticket-search">Search tickets</label><div><input id="ticket-search" type="search" name="q" value="${esc(search)}" placeholder="ID, title, path…" maxlength="200"><kbd aria-hidden="true">⌘K</kbd></div></form><nav class="side-nav" aria-label="Views">${nav}</nav><div class="local-card"><div><span>REVIEW BIND</span><strong>127.0.0.1</strong></div><div><span>IDLE TIMEOUT</span><strong>Enabled</strong></div><div><span>NETWORK</span><strong>0 outbound calls</strong></div></div></div></details><div class="main-column"><div class="viewbar"><span class="breadcrumb">${esc(ctx.projectName)} <i>/</i> ${esc(crumb)}</span>${need}</div><main class="content" id="main">${flash}${body}</main></div></div>
 <dialog id="help" aria-labelledby="help-title"><div class="dialog-head"><div><p class="eyebrow">LOCAL REVIEW / INPUT</p><h2 id="help-title">Keyboard</h2></div><button type="button" class="btn sm" data-help-close>Close</button></div><div class="shortcut-grid"><p><span><kbd>j</kbd> <kbd>k</kbd></span><span>Move</span></p><p><kbd>enter</kbd><span>Open ticket</span></p><p><kbd>a</kbd><span>Approve / accept</span></p><p><kbd>b</kbd><span>Bounce with reason</span></p><p><kbd>x</kbd><span>Verify selected item</span></p><p><kbd>⌘/Ctrl K</kbd><span>Search tickets</span></p><p><kbd>/</kbd><span>Focus current search</span></p><p><kbd>g</kbd><span>Then i / b / x / c / g for views</span></p><p><kbd>?</kbd><span>Toggle this help</span></p><p><kbd>esc</kbd><span>Close dialog or field</span></p></div></dialog><div id="ui-status" class="sr-only" role="status" aria-live="polite"></div>
 <script src="${esc(ctx.base)}app.js"></script>${ctx.active === "graph" ? `<script src="${esc(ctx.base)}mermaid.js"></script>` : ""}</body></html>`;
 }
@@ -233,7 +198,8 @@ function railStatusLine(ticket: Ticket): string {
 function railItem(ctx: PageContext, ticket: Ticket, selected: boolean): string {
   const href = `${ctx.base}ticket/${ticket.id}`;
   const priority = priorityOf(ticket);
-  return `<a class="rail-item s-${ticket.state}${selected ? " sel" : ""}" data-row data-href="${esc(href)}" href="${esc(href)}"${selected ? ' aria-current="true"' : ""}><span class="queue-top"><span class="key">${esc(ticket.id)}</span><span class="pri p-${priority}">${priority}</span></span><strong>${esc(ticket.title)}</strong>${ticket.state === "blocked" ? `<span class="queue-reason">${esc(ticket.blockedReason ?? "Reason required")}</span>` : ""}<span class="queue-bottom">${railStatusLine(ticket)}<span class="commit-count">${commitCount(ticket)} commits</span></span><span class="queue-ref"><span>${esc(shortRef(primaryRef(ticket)))}</span>${bar(checklistProgress(ticket).done, checklistProgress(ticket).total)}</span></a>`;
+  const unit = ticket.groups.length > 0 ? "groups" : "Repo-check items";
+  return `<a class="rail-item s-${ticket.state}${selected ? " sel" : ""}" data-row data-href="${esc(href)}" href="${esc(href)}"${selected ? ' aria-current="true"' : ""}><span class="queue-top"><span class="key">${esc(ticket.id)}</span><span class="pri p-${priority}">${priority}</span></span><strong>${esc(ticket.title)}</strong>${ticket.state === "blocked" ? `<span class="queue-reason">${esc(ticket.blockedReason ?? "Reason required")}</span>` : ""}<span class="queue-bottom">${railStatusLine(ticket)}<span class="commit-count">${commitCount(ticket)} commits</span></span><span class="queue-ref"><span>${esc(shortRef(primaryRef(ticket)))}</span>${bar(checklistProgress(ticket).done, checklistProgress(ticket).total, unit)}</span></a>`;
 }
 
 function queueGroup(ctx: PageContext, state: TicketState, tickets: readonly Ticket[], selected?: Ticket): string {
@@ -277,10 +243,24 @@ function checklistRow(ctx: PageContext, ticket: Ticket, index: number): string {
 function detailPane(ctx: PageContext, ticket: Ticket): string {
   const progress = checklistProgress(ticket);
   const pct = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
+  const grouped = ticket.groups.length > 0;
+  const verificationLabel = grouped ? "GROUPS VERIFIED" : "REPO-CHECK";
+  const verificationUnit = grouped ? "groups" : "Repo-check items";
   const categories = categoriesOf(ticket);
   const priority = priorityOf(ticket);
   const session = ticket.label ?? ticket.sessionId ?? "No session";
-  return `<article class="ticket-detail"><header class="pane-h"><span class="key">${esc(ticket.id)} / ${esc((categories[0] ?? "general").toUpperCase())}</span><span class="state s-${ticket.state}"><i class="dot s"></i>${esc(STATE_LABEL[ticket.state].toUpperCase())}</span></header><h1 class="detail-h1">${esc(ticket.title)}</h1><p class="refline mono">${esc(primaryRef(ticket))}</p>${ticket.blockedReason !== undefined ? `<p class="flash err" role="alert">Blocked: ${esc(ticket.blockedReason)}</p>` : ""}<section class="ticket-summary"><div class="section-label">DETERMINISTIC SUMMARY</div><p>${esc(ticket.summary)}</p></section><dl class="ticket-meta"><div><dt>PRIORITY</dt><dd><span class="pri p-${priority}">${priority}</span> <span class="faint mono">${ticket.impactScore.toFixed(2)}</span></dd></div><div><dt>SESSION</dt><dd>${esc(session)}</dd></div><div><dt>CATEGORIES</dt><dd class="chip-row">${categories.length > 0 ? categories.map((category) => `<span class="chip">${esc(category)}</span>`).join("") : `<span class="faint">General</span>`}</dd></div><div><dt>UPDATED</dt><dd class="mono">${esc(day(ticket.updatedAt))}</dd></div></dl><section class="repo-check" aria-label="Repo-check evidence"><div class="check-h"><span>REPO-CHECK / ${progress.done} OF ${progress.total} VERIFIED</span><span class="pct">${pct}%</span></div>${bar(progress.done, progress.total, true)}<div class="checklist">${ticket.checklist.map((_, index) => checklistRow(ctx, ticket, index)).join("") || `<div class="empty">No checklist items.</div>`}</div></section>${approveForms(ctx, ticket)}${attachedContext(ctx, ticket)}</article>`;
+  const ticketAttributions = ticket.sessionId === undefined
+    ? []
+    : (ctx.attributions ?? []).filter((span) => span.sessionId === ticket.sessionId);
+  const groupDetails = ticket.groups.map((group) => {
+    const refs = group.audit.map((ref) => `<li><code>${esc(ref.path)}:${ref.startLine}-${ref.endLine}</code>${ref.symbol ? ` · ${esc(ref.symbol)}` : ""}</li>`).join("");
+    const spans = ticketAttributions.filter((span) => group.audit.some((ref) => ref.path === span.path && span.startLine <= ref.endLine && span.endLine >= ref.startLine));
+    const attributionRows = spans.length > 0
+      ? spans.map((span) => `<li><code>${esc(span.path)}:${span.startLine}-${span.endLine}</code> · ${esc(span.agentId)}${span.model ? ` / ${esc(span.model)}` : ""} · ${esc(span.confidence)}</li>`).join("")
+      : `<li>unattributed</li>`;
+    return `<details class="group-detail"><summary>${esc(group.id)} · ${esc(group.kind)} · ${esc(group.risk)} · ${group.fileCount} files</summary><p>${esc(group.title)}</p><strong>Audit references</strong><ul>${refs || "<li>None</li>"}</ul><strong>Attribution</strong><ul>${attributionRows}</ul></details>`;
+  }).join("");
+  return `<article class="ticket-detail"><header class="pane-h"><span class="key">${esc(ticket.id)} / ${esc((categories[0] ?? "general").toUpperCase())}</span><span class="state s-${ticket.state}"><i class="dot s"></i>${esc(STATE_LABEL[ticket.state].toUpperCase())}</span></header><h1 class="detail-h1">${esc(ticket.title)}</h1><p class="refline mono">${esc(primaryRef(ticket))}</p>${ticket.blockedReason !== undefined ? `<p class="flash err" role="alert">Blocked: ${esc(ticket.blockedReason)}</p>` : ""}<section class="ticket-summary"><div class="section-label">DETERMINISTIC SUMMARY</div><p>${esc(ticket.summary)}</p></section><dl class="ticket-meta"><div><dt>PRIORITY</dt><dd><span class="pri p-${priority}">${priority}</span> <span class="faint mono">${ticket.impactScore.toFixed(2)}</span></dd></div><div><dt>SESSION</dt><dd>${esc(session)}</dd></div><div><dt>CATEGORIES</dt><dd class="chip-row">${categories.length > 0 ? categories.map((category) => `<span class="chip">${esc(category)}</span>`).join("") : `<span class="faint">General</span>`}</dd></div><div><dt>UPDATED</dt><dd class="mono">${esc(day(ticket.updatedAt))}</dd></div></dl><section class="repo-check" aria-label="${esc(verificationUnit)} evidence"><div class="check-h"><span>${verificationLabel} / ${progress.done} OF ${progress.total}</span><span class="pct">${pct}%</span></div>${bar(progress.done, progress.total, verificationUnit, true)}<div class="checklist">${ticket.checklist.map((_, index) => checklistRow(ctx, ticket, index)).join("") || `<div class="empty">No checklist items.</div>`}</div>${groupDetails ? `<section aria-label="Change groups"><div class="section-label">CHANGE GROUPS / AUDIT AND ATTRIBUTION</div>${groupDetails}</section>` : ""}</section>${approveForms(ctx, ticket)}${attachedContext(ctx, ticket)}</article>`;
 }
 
 function masterDetail(ctx: PageContext, selected: Ticket | undefined, tickets: readonly Ticket[], ticketActivity = false): string {
@@ -381,7 +361,7 @@ export function renderContext(ctx: PageContext, file = ""): string {
   const maxTokens = DEFAULT_EXPORT_CONTEXT_MAX_TOKENS;
   const budgetPct = Math.min(100, Math.round((tokens / maxTokens) * 100));
   const breaking = detectBreakingChanges(loadState(ctx.rootDir), extracts).filter((item) => cleanFile.length === 0 || item.path.includes(cleanFile));
-  const stats = `<div class="ctx-stats"><div><span>RANKED FACTS</span><strong>${entries.length} / ${totalCandidates}</strong></div><div><span>TOKEN BUDGET</span><strong>~${tokens.toLocaleString("en-US")} / ${maxTokens.toLocaleString("en-US")}</strong></div><div><span>ORDERING</span><strong>${esc(ordering)}</strong></div><div><span>CHANGED</span><strong>${sources.changed}</strong></div><div><span>DEPENDENTS / DEPS</span><strong>${sources.dependents} / ${sources.dependencies}</strong></div><div><span>CARDS / CONFLICTS</span><strong>${scopedCards.length} / ${breaking.length}</strong></div></div><div class="check-h"><span>TOKEN BUDGET UTILIZATION · ~${tokens} TOKENS</span><span class="pct">${budgetPct}%</span></div>${bar(Math.max(tokens, 1), maxTokens, true)}`;
+  const stats = `<div class="ctx-stats"><div><span>RANKED FACTS</span><strong>${entries.length} / ${totalCandidates}</strong></div><div><span>TOKEN BUDGET</span><strong>~${tokens.toLocaleString("en-US")} / ${maxTokens.toLocaleString("en-US")}</strong></div><div><span>ORDERING</span><strong>${esc(ordering)}</strong></div><div><span>CHANGED</span><strong>${sources.changed}</strong></div><div><span>DEPENDENTS / DEPS</span><strong>${sources.dependents} / ${sources.dependencies}</strong></div><div><span>CARDS / CONFLICTS</span><strong>${scopedCards.length} / ${breaking.length}</strong></div></div><div class="check-h"><span>TOKEN BUDGET UTILIZATION · ~${tokens} TOKENS</span><span class="pct">${budgetPct}%</span></div>${bar(Math.max(tokens, 1), maxTokens, "token budget", true)}`;
   const conflictRows = breaking.map((item) => {
     const ref = `[${item.path}:${item.line ?? 1}]`;
     const detail = item.exportName
@@ -408,7 +388,8 @@ export function renderBoard(ctx: PageContext, filters: TicketFilters = EMPTY_TIC
       const progress = checklistProgress(ticket);
       const priority = priorityOf(ticket);
       const href = `${ctx.base}ticket/${ticket.id}`;
-      return `<a class="card board-card s-${state}" data-row data-href="${esc(href)}" href="${esc(href)}"><span class="row1"><span class="key">${esc(ticket.id)}</span><span class="when">${esc(day(ticket.updatedAt))}</span></span><strong class="title">${esc(ticket.title)}</strong><span class="meta">${categoriesOf(ticket).map((category) => `<span class="chip">${esc(category)}</span>`).join("")}</span><span class="board-progress">${bar(progress.done, progress.total)}<span class="mono">${progress.done}/${progress.total}</span></span><span class="row1"><span class="pri p-${priority}">${priority}</span><span class="commit-count">${commitCount(ticket)} commits</span></span></a>`;
+      const unit = ticket.groups.length > 0 ? "groups" : "Repo-check items";
+      return `<a class="card board-card s-${state}" data-row data-href="${esc(href)}" href="${esc(href)}"><span class="row1"><span class="key">${esc(ticket.id)}</span><span class="when">${esc(day(ticket.updatedAt))}</span></span><strong class="title">${esc(ticket.title)}</strong><span class="meta">${categoriesOf(ticket).map((category) => `<span class="chip">${esc(category)}</span>`).join("")}</span><span class="board-progress">${bar(progress.done, progress.total, unit)}<span class="mono">${progress.done}/${progress.total}</span></span><span class="row1"><span class="pri p-${priority}">${priority}</span><span class="commit-count">${commitCount(ticket)} commits</span></span></a>`;
     }).join("");
     return `<section class="col s-${state}" aria-labelledby="col-${state}"><h2 id="col-${state}"><span><i class="dot s"></i>${esc(STATE_LABEL[state])}</span><span class="n">${rows.length}</span></h2><div class="col-cards">${cards || `<div class="empty">No matching tickets</div>`}</div></section>`;
   }).join("");

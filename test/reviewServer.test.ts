@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runCli } from "../src/cli/runCli.js";
-import { shouldAutoOpen } from "../src/cli/review.js";
+import { reviewUrl, runReview, shouldAutoOpen, shouldLaunchReview } from "../src/cli/review.js";
 import { startReviewServer, type ReviewServerHandle } from "../src/server/reviewServer.js";
 import { REVIEW_CSS, REVIEW_JS } from "../src/server/reviewAssets.js";
 import { loadTicket, loadTickets } from "../src/engine/tickets.js";
@@ -133,7 +133,7 @@ describe("review server security", () => {
     const inboxHtml = (await http(h, "GET", `/t/${h.token}/inbox`)).text;
     expect(inboxHtml).toContain('class="inbox-layout"');
     expect(inboxHtml).toContain('class="ticket-queue rail"');
-    expect(inboxHtml).toContain("REPO-CHECK /");
+    expect(inboxHtml).toContain("GROUPS VERIFIED /");
     expect(inboxHtml).toContain("ATTACHED CONTEXT");
     expect(inboxHtml).toContain("RECENT ACTIVITY");
     expect(inboxHtml).toContain("FIELD MANUAL / LOCAL REVIEW");
@@ -256,5 +256,41 @@ describe("review launch behavior", () => {
     const root = await fixture();
     const h = await startReviewServer({ rootDir: root, idleTimeoutMs: 50 });
     await expect(h.closed).resolves.toBeUndefined();
+  });
+
+  it("launches review for humans but keeps JSON, quiet, and filtered output scriptable", () => {
+    expect(shouldLaunchReview({ tty: true })).toBe(true);
+    expect(shouldLaunchReview({ tty: true, filtered: false })).toBe(true);
+    expect(shouldLaunchReview({ tty: true, filtered: true })).toBe(false);
+    expect(shouldLaunchReview({ tty: true, json: true })).toBe(false);
+    expect(shouldLaunchReview({ tty: true, quiet: true })).toBe(false);
+    expect(shouldLaunchReview({ tty: false })).toBe(false);
+  });
+
+  it("auto-runs review on a TTY and prints the requested view URL", async () => {
+    const root = await fixture();
+    const chunks: string[] = [];
+    const output = {
+      write: (chunk: string) => {
+        chunks.push(String(chunk));
+        return true;
+      },
+    } as unknown as NodeJS.WritableStream;
+
+    let url = "";
+    await runReview({
+      rootDir: root,
+      view: "board",
+      output,
+      onReady: (handle) => {
+        url = reviewUrl(handle, "board");
+        expect(url).toMatch(/\/t\/[0-9a-f]+\/board$/);
+      },
+    });
+
+    const banner = chunks.join("");
+    expect(banner).toContain("memo-log review is running");
+    expect(banner).toContain(url);
+    expect(banner).toContain("View:                     board");
   });
 });

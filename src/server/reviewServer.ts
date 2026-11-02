@@ -10,6 +10,7 @@ import { basename } from "node:path";
 import type { Duplex } from "node:stream";
 
 import { loadCards } from "../engine/cards.js";
+import { listAttributionSpans } from "../engine/attribution.js";
 import { CliError } from "../engine/errors.js";
 import { buildGraph } from "../engine/graph.js";
 import { onReviewSignal } from "../engine/reviewSignals.js";
@@ -183,12 +184,13 @@ export async function startReviewServer(options: ReviewServerOptions): Promise<R
   const originAllowed = (origin: string | undefined): boolean =>
     origin === `http://${REVIEW_LOOPBACK_HOST}:${boundPort}` || origin === `http://localhost:${boundPort}`;
 
-  const context = (base: string, flash?: PageContext["flash"]): PageContext => ({
+  const context = async (base: string, flash?: PageContext["flash"]): Promise<PageContext> => ({
     base,
     allowWrites,
     rootDir: options.rootDir,
     tickets: loadTickets(options.rootDir),
     cards: loadCards(options.rootDir),
+    attributions: await listAttributionSpans(options.rootDir),
     projectName,
     jsonPath: "MEMO_LOG.json",
     flash,
@@ -328,7 +330,7 @@ export async function startReviewServer(options: ReviewServerOptions): Promise<R
 
     const flashText = url.searchParams.get("f");
     const flash = flashText !== null ? { text: flashText.slice(0, 300), error: url.searchParams.get("e") === "1" } : undefined;
-    const ctx = context(base, flash);
+    const ctx = await context(base, flash);
 
     try {
       if (route === "" || route === "inbox") {
