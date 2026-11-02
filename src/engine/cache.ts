@@ -12,6 +12,7 @@ export const CACHE_DIR = ".memo-log";
 
 export interface CachedFileData {
   lang?: SupportedLang | undefined;
+  normalizedContentHash?: string | undefined;
   exports: ExportInfo[];
   imports: string[];
   signatures: string[];
@@ -98,6 +99,7 @@ export function buildCacheEntry(
   contentHash: string,
   category: string,
   size: number,
+  normalizedContentHash?: string,
 ): CacheEntry {
   const fp = structuralFingerprint(parsedExports, imports, signatures);
   return {
@@ -107,6 +109,7 @@ export function buildCacheEntry(
     exports: parsedExports.map((e) => e.name).sort(),
     data: {
       lang,
+      ...(normalizedContentHash !== undefined ? { normalizedContentHash } : {}),
       exports: parsedExports,
       imports,
       signatures,
@@ -124,6 +127,7 @@ export function extractFromCacheEntry(relPath: string, entry: CacheEntry): AstEx
     file: relPath,
     lang: entry.data.lang,
     contentHash: entry.hash,
+    ...(entry.data.normalizedContentHash !== undefined ? { normalizedContentHash: entry.data.normalizedContentHash } : {}),
     exports: entry.data.exports,
     imports: entry.data.imports,
     signatures: entry.data.signatures,

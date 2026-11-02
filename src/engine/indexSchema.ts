@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 
 import { CliError, ExitCode } from "./errors.js";
 
-export const INDEX_SCHEMA_VERSION = 2;
+export const INDEX_SCHEMA_VERSION = 3;
 export const INDEX_DIR = ".memo-log";
 export const INDEX_DB_FILE = "index.sqlite";
 
@@ -120,9 +120,34 @@ const MIGRATION_V2 = `
 ALTER TABLE files ADD COLUMN mtime_ms INTEGER;
 `;
 
+const MIGRATION_V3 = `
+CREATE TABLE IF NOT EXISTS attribution_spans (
+  id TEXT PRIMARY KEY,
+  path TEXT NOT NULL,
+  start_line INTEGER NOT NULL,
+  end_line INTEGER NOT NULL,
+  captured_start_line INTEGER NOT NULL,
+  captured_end_line INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  match_hash TEXT NOT NULL,
+  token_hashes_json TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  model TEXT,
+  captured_at_seq INTEGER NOT NULL,
+  prev_hash TEXT,
+  record_hash TEXT NOT NULL,
+  confidence TEXT NOT NULL,
+  UNIQUE(session_id, captured_at_seq)
+);
+CREATE INDEX IF NOT EXISTS attribution_by_path ON attribution_spans(path, start_line, end_line);
+CREATE INDEX IF NOT EXISTS attribution_by_session ON attribution_spans(session_id, captured_at_seq);
+`;
+
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   { version: 1, sql: SCHEMA_V1 },
   { version: 2, sql: MIGRATION_V2 },
+  { version: 3, sql: MIGRATION_V3 },
 ];
 
 interface SqliteDatabase {

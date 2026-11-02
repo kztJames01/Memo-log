@@ -13,6 +13,14 @@ export const FilterLevelSchema = z.enum(["trivial", "logic", "all"]);
 
 const StringListSchema = z.array(z.string().trim().min(1));
 
+export const DEFAULT_CORE_PATHS = [
+  "src/engine/",
+  "src/cli/",
+  "src/parsers/",
+  "src/security/",
+  "src/output/",
+] as const;
+
 export const DEFAULT_CRITICAL_PATHS = [
   "src/auth/**",
   "src/api/**",
@@ -86,6 +94,7 @@ export const AiMemoryConfigSchema = z
     mode: AiMemoryModeSchema,
     filter: FilterLevelSchema.optional().default("logic"),
     trackTypes: z.boolean().optional().default(false),
+    corePaths: StringListSchema.optional().default([...DEFAULT_CORE_PATHS]),
     ranking: RankingConfigSchema.optional().default(DEFAULT_RANKING_CONFIG),
     docs: DocsConfigSchema.optional().default(DEFAULT_DOCS_CONFIG),
     rustCore: RustCoreModeSchema.optional().default("auto"),
@@ -106,6 +115,7 @@ export const AiMemoryConfigOverridesSchema = z
     mode: AiMemoryModeSchema.optional(),
     filter: FilterLevelSchema.optional(),
     trackTypes: z.boolean().optional(),
+    corePaths: StringListSchema.optional(),
     ranking: RankingConfigSchema.optional(),
     docs: DocsConfigSchema.partial().optional(),
     rustCore: RustCoreModeSchema.optional(),
@@ -136,6 +146,7 @@ export const DEFAULT_AI_MEMORY_CONFIG: AiMemoryConfig = {
   mode: "dual",
   filter: "logic",
   trackTypes: false,
+  corePaths: [...DEFAULT_CORE_PATHS],
   ranking: DEFAULT_RANKING_CONFIG,
   docs: DEFAULT_DOCS_CONFIG,
   rustCore: "auto",
@@ -209,6 +220,7 @@ export function normalizeAiMemoryConfig(
     mode: config.mode,
     filter: config.filter ?? "logic",
     trackTypes: config.trackTypes ?? false,
+    corePaths: normalizeStringList(config.corePaths ?? DEFAULT_CORE_PATHS),
     ranking: config.ranking ?? DEFAULT_RANKING_CONFIG,
     docs: {
       criticalPaths: normalizeStringList(

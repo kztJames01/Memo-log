@@ -3,6 +3,7 @@ import { parseFile } from "../parsers/index.js";
 import type { AstExtract } from "../types/scan.js";
 import { categorizeFile } from "../types/categories.js";
 import { filterExports, type SignificanceOptions } from "./significance.js";
+import { createHash } from "node:crypto";
 import {
   getCacheEntry,
   buildCacheEntry,
@@ -17,6 +18,14 @@ export interface CachedParseResult {
   warnings: string[];
   fromCache: boolean;
   parseMs: number;
+}
+
+function normalizedContentHash(content: string): string {
+  const normalized = content
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1")
+    .replace(/\s+/g, "");
+  return createHash("sha256").update(normalized).digest("hex");
 }
 
 export async function resolveExtractForFile(
@@ -42,6 +51,7 @@ export async function resolveExtractForFile(
       return {
         extract: {
           ...fromCache,
+          normalizedContentHash: fromCache.normalizedContentHash,
           exports: tracked,
         },
         warnings,
@@ -97,6 +107,7 @@ export async function resolveExtractForFile(
     file: relPath,
     lang: parsed.lang,
     contentHash: parsed.contentHash,
+    normalizedContentHash: normalizedContentHash(content),
     exports: tracked,
     imports,
     signatures,
@@ -111,6 +122,7 @@ export async function resolveExtractForFile(
     parsed.contentHash,
     category,
     fileSize,
+    normalizedContentHash(content),
   );
 
   return { extract, warnings, fromCache: false, parseMs: Date.now() - start };

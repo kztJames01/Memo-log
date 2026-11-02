@@ -18,6 +18,7 @@ export interface StoredExportState {
 export interface FileState {
   hash: string;
   fingerprint: string;
+  normalizedContentHash?: string | undefined;
   changedAt: number;
   /**
    * Structural export data captured at scan time. Optional for backwards
@@ -153,6 +154,9 @@ export function computeFileState(extract: AstExtract): FileState {
   return {
     hash: computeContentHash(hashInput),
     fingerprint: computeFingerprint(extract),
+    ...(extract.normalizedContentHash !== undefined
+      ? { normalizedContentHash: extract.normalizedContentHash }
+      : {}),
     changedAt: Date.now(),
     exports: buildExportState(extract),
   };

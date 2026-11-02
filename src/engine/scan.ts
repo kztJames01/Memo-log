@@ -132,6 +132,7 @@ export async function runScanCommand(
   const sigOptions: SignificanceOptions = {
     filter: (input.filter as "trivial" | "logic" | "all" | undefined) ?? config.filter ?? "logic",
     trackTypes: input.trackTypes ?? config.trackTypes ?? false,
+    corePaths: config.corePaths,
   };
   const scanDetails = await runStructuralScanWithDetails(rootDir, {
     timeoutMs: input.timeoutMs ?? config.timeoutMs ?? 30000,

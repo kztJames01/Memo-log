@@ -24,6 +24,8 @@ export interface AstExtract {
   file: string;
   lang?: SupportedLang | undefined;
   contentHash?: string | undefined;
+  /** Hash after removing comments and whitespace; used for formatting-only diffs. */
+  normalizedContentHash?: string | undefined;
   exports: ExportInfo[];
   imports: string[];
   signatures: string[];

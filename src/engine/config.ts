@@ -263,6 +263,9 @@ function mergeConfigLayers(
     mode: overrideConfig.mode ?? fileConfig.mode ?? defaults.mode,
     filter: overrideConfig.filter ?? fileConfig.filter ?? defaults.filter,
     trackTypes: overrideConfig.trackTypes ?? fileConfig.trackTypes ?? defaults.trackTypes,
+    corePaths: [
+      ...(overrideConfig.corePaths ?? fileConfig.corePaths ?? defaults.corePaths),
+    ],
     ranking: {
       weights: {
         changeSize:
