@@ -985,7 +985,13 @@ export function buildGraphContextPack(options: {
 }
 
 function sanitizeMermaidLabel(text: string): string {
-  return text.replace(/["[\]()]/g, "'").slice(0, 60);
+  return text
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/["`[\]()]/g, "'")
+    .replace(/\|/g, "¦")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
 }
 
 /**
@@ -1019,16 +1025,28 @@ export function renderGraphMermaid(options: {
     );
   }
 
+  const displayNodes = [...query.nodes].sort((a, b) =>
+    Number(b.node.id === query.seed.id) - Number(a.node.id === query.seed.id) ||
+    a.hopDistance - b.hopDistance ||
+    b.score - a.score ||
+    a.node.id.localeCompare(b.node.id),
+  );
   const shortId = new Map<string, string>();
-  query.nodes.forEach((entry, idx) => {
+  displayNodes.forEach((entry, idx) => {
     shortId.set(entry.node.id, `N${idx}`);
   });
 
   const lines: string[] = ["flowchart LR"];
-  for (const entry of query.nodes) {
+  for (const entry of displayNodes) {
     const alias = shortId.get(entry.node.id)!;
     const label = sanitizeMermaidLabel(`${entry.node.kind}: ${entry.node.label}`);
     lines.push(`  ${alias}["${label}"]`);
+    const kindClass = entry.node.kind.toLowerCase();
+    lines.push(`  class ${alias} kind-${kindClass}`);
+    lines.push(`  %% memo-log-node ${alias} hop-${entry.hopDistance}${entry.node.id === query.seed.id ? " seed" : ""}`);
+    if (entry.node.id === query.seed.id) {
+      lines.push(`  style ${alias} stroke:#b7f36b,stroke-width:3px`);
+    }
   }
   for (const edge of query.edges) {
     const fromAlias = shortId.get(edge.from);
@@ -1037,5 +1055,14 @@ export function renderGraphMermaid(options: {
       lines.push(`  ${fromAlias} -->|${edge.type}| ${toAlias}`);
     }
   }
+  lines.push(
+    "  classDef kind-file fill:#121610,stroke:#68745a,color:#eee9dc",
+    "  classDef kind-symbol fill:#171a24,stroke:#8995c2,color:#eee9dc",
+    "  classDef kind-ticket fill:#241b13,stroke:#d19a62,color:#eee9dc",
+    "  classDef kind-session fill:#18221b,stroke:#82ad79,color:#eee9dc",
+    "  classDef kind-card fill:#211b25,stroke:#b49ac8,color:#eee9dc",
+    "  classDef kind-dependency fill:#122322,stroke:#68aaa2,color:#eee9dc",
+    "  classDef kind-commit fill:#242018,stroke:#b6a46c,color:#eee9dc",
+  );
   return { mermaid: lines.join("\n"), query };
 }
