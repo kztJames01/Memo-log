@@ -85,19 +85,31 @@ describe("security gates", () => {
 
   it("keeps mark_checklist_item disabled unless allowWrites is set", async () => {
     expect(MCP_TOOLS.map((tool) => tool.name)).toEqual([
+      "inbox",
+      "board",
+      "context",
+      "graph",
+      "ticket_list",
+      "ticket_summary",
+      "ticket_group",
       "list_recent_tickets",
       "get_ticket",
       "query_context",
       "get_session_summary",
       "list_cards",
+      "get_card",
       "graph_query",
       "graph_path",
       "context_pack",
+      "verify_claims",
       "review_open",
       "mark_checklist_item",
+      "attribution_checkpoint",
     ]);
     expect(listMcpTools(false).map((tool) => tool.name)).not.toContain("mark_checklist_item");
+    expect(listMcpTools(false).map((tool) => tool.name)).not.toContain("attribution_checkpoint");
     expect(listMcpTools(true).map((tool) => tool.name)).toContain("mark_checklist_item");
+    expect(listMcpTools(true).map((tool) => tool.name)).toContain("attribution_checkpoint");
     expect(listMcpTools(false).some((tool) => tool.name === "export_pack" || tool.name === "accept_ticket")).toBe(false);
 
     const root = await makeTempDir("memolog-security-mcp-");
