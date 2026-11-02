@@ -176,14 +176,23 @@ describe("MCP server", () => {
 
     const tools = (byId.get(3)?.result as { tools: Array<{ name: string }> }).tools;
     expect(tools.map((tool) => tool.name)).toEqual([
+      "inbox",
+      "board",
+      "context",
+      "graph",
+      "ticket_list",
+      "ticket_summary",
+      "ticket_group",
       "list_recent_tickets",
       "get_ticket",
       "query_context",
       "get_session_summary",
       "list_cards",
+      "get_card",
       "graph_query",
       "graph_path",
       "context_pack",
+      "verify_claims",
       "review_open",
     ]);
 
@@ -322,8 +331,141 @@ describe("MCP server", () => {
     expect(invalidArgs.isError).toBe(true);
   });
 
-  it("keeps the full MCP surface bounded and unique across Phase F + G tools", () => {
-    expect(MCP_TOOLS.length).toBeLessThanOrEqual(10);
+  it("serves view-first tools from the same deterministic review model", async () => {
+    const { root, ticketId } = await createFixture();
+    const groupId = loadTicket(root, ticketId)!.groups[0]!.id;
+
+    const { responses } = await exchange(root, [
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "inbox", arguments: {} } },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "board", arguments: {} } },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "context", arguments: { limit: 5 } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "graph", arguments: { op: "query", seed: "src/auth/login.ts" } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "ticket_list", arguments: { limit: 5 } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "ticket_summary", arguments: { ticketId } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "ticket_group", arguments: { ticketId, groupId } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 8,
+        method: "tools/call",
+        params: { name: "verify_claims", arguments: { ticketId, claims: [{ text: "x" }] } },
+      },
+    ]);
+
+    const byId = new Map(responses.map((response) => [response.id, response]));
+    const payload = (id: number): Record<string, unknown> =>
+      JSON.parse(
+        (byId.get(id)?.result as { content: Array<{ text: string }> }).content[0]!.text,
+      ) as Record<string, unknown>;
+
+    const inbox = payload(1) as {
+      kind: string;
+      view: string;
+      tickets: Array<{ id: string }>;
+    };
+    expect(inbox.kind).toBe("memo-log-mcp-inbox");
+    expect(inbox.view).toBe("inbox");
+    expect(inbox.tickets.map((row) => row.id)).toContain(ticketId);
+
+    const board = payload(2) as { kind: string; columns: Array<{ state: string; count: number }> };
+    expect(board.kind).toBe("memo-log-mcp-board");
+    expect(board.columns.map((column) => column.state)).toEqual([
+      "open",
+      "needs_review",
+      "blocked",
+      "done",
+    ]);
+
+    const context = payload(3) as { kind: string; entries: Array<{ ref: string }> };
+    expect(context.kind).toBe("memo-log-mcp-context");
+    expect(context.entries.every((entry) => entry.ref.startsWith("["))).toBe(true);
+
+    const graph = payload(4) as { kind: string; op: string };
+    expect(graph.kind).toBe("memo-log-mcp-graph");
+    expect(graph.op).toBe("query");
+
+    const list = payload(5) as { tickets: Array<{ id: string }> };
+    expect(list.tickets.map((row) => row.id)).toContain(ticketId);
+
+    const summary = payload(6) as { ticket: { id: string; checklist: { total: number } } };
+    expect(summary.ticket.id).toBe(ticketId);
+    expect(summary.ticket.checklist.total).toBeGreaterThan(0);
+
+    const group = payload(7) as { group: { id: string; audit: Array<{ ref: string }> } };
+    expect(group.group.id).toBe(groupId);
+    expect(group.group.audit.every((ref) => ref.ref.startsWith("["))).toBe(true);
+
+    const claims = payload(8) as { status: string; claimCount: number };
+    expect(claims.status).toBe("not_implemented");
+    expect(claims.claimCount).toBe(1);
+  });
+
+  it("returns a deterministic not_implemented attribution payload only with allowWrites", async () => {
+    const { root } = await createFixture();
+    const args = {
+      sessionId: "S-0123456789ab",
+      agentId: "agent-1",
+      path: "src/auth/login.ts",
+      startLine: 1,
+      endLine: 2,
+    };
+
+    const denied = await exchange(root, [
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "attribution_checkpoint", arguments: args },
+      },
+    ]);
+    expect((denied.responses[0]?.result as { isError?: boolean }).isError).toBe(true);
+
+    const allowed = await exchange(
+      root,
+      [
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "attribution_checkpoint", arguments: args },
+        },
+      ],
+      { allowWrites: true },
+    );
+    const payload = JSON.parse(
+      (allowed.responses[0]?.result as { content: Array<{ text: string }> }).content[0]!.text,
+    ) as { status: string; span: { path: string; startLine: number } };
+    expect(payload.status).toBe("not_implemented");
+    expect(payload.span.path).toBe("src/auth/login.ts");
+    expect(payload.span.startLine).toBe(1);
+  });
+
+  it("keeps the full MCP surface bounded and unique across view-first and legacy tools", () => {
+    expect(MCP_TOOLS.length).toBeLessThanOrEqual(20);
     expect(new Set(MCP_TOOLS.map((tool) => tool.name)).size).toBe(MCP_TOOLS.length);
   });
 });
