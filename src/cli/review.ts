@@ -14,6 +14,8 @@ import {
   type ReviewServerHandle,
 } from "../server/reviewServer.js";
 
+export type ReviewView = "inbox" | "board" | "context" | "graph";
+
 export interface ReviewCommandOptions {
   rootDir: string;
   port?: number | undefined;
@@ -22,8 +24,28 @@ export interface ReviewCommandOptions {
   open?: boolean | undefined;
   idleMinutes?: number | undefined;
   output?: NodeJS.WritableStream | undefined;
+  /** Which review view the printed URL should open. Defaults to inbox. */
+  view?: ReviewView | undefined;
   /** Test hook: resolve instead of waiting for SIGINT/idle. */
   onReady?: ((handle: ReviewServerHandle) => void | Promise<void>) | undefined;
+}
+
+export interface ReviewLaunchOptions {
+  tty: boolean;
+  json?: boolean | undefined;
+  quiet?: boolean | undefined;
+  /** Filter flags would be lost in the web view, so fall back to text output. */
+  filtered?: boolean | undefined;
+}
+
+/**
+ * Human review should open the local page instead of the terminal browser.
+ * JSON, quiet, non-TTY, and filtered one-shot output keep their old behavior.
+ */
+export function shouldLaunchReview(options: ReviewLaunchOptions): boolean {
+  if (options.json === true || options.quiet === true) return false;
+  if (options.tty !== true) return false;
+  return options.filtered !== true;
 }
 
 export function isIdeTerminal(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -50,13 +72,22 @@ export function shouldAutoOpen(
   return isTty && browserEnv !== undefined && browserEnv.length > 0;
 }
 
-export function renderReviewBanner(handle: ReviewServerHandle, allowWrites: boolean): string {
+export function reviewUrl(handle: ReviewServerHandle, view: ReviewView = "inbox"): string {
+  return `http://${handle.host}:${handle.port}/t/${handle.token}/${view}`;
+}
+
+export function renderReviewBanner(
+  handle: ReviewServerHandle,
+  allowWrites: boolean,
+  view: ReviewView = "inbox",
+): string {
   return [
     "✓ memo-log review is running (local only, no outbound network)",
     "",
-    `  Review URL (with token):  ${handle.url}`,
+    `  Review URL (with token):  ${reviewUrl(handle, view)}`,
     `  Local origin (IDE probe): http://${handle.host}:${handle.port}/`,
     `  One-time token:           ${handle.token}`,
+    `  View:                     ${view}`,
     "",
     "  IDE integrated browser:",
     "    • Cmd/Ctrl+click the Review URL above to open it inside your IDE browser tab, or",
@@ -96,6 +127,7 @@ export async function runReview(options: ReviewCommandOptions): Promise<number> 
     throw new CliError("--port must be an integer between 0 and 65535.", ExitCode.ConfigError);
   }
   const output = options.output ?? process.stdout;
+  const view = options.view ?? "inbox";
   const handle = await startReviewServer({
     rootDir: options.rootDir,
     port: options.port,
@@ -103,7 +135,7 @@ export async function runReview(options: ReviewCommandOptions): Promise<number> 
     idleTimeoutMs:
       options.idleMinutes !== undefined ? options.idleMinutes * 60_000 : DEFAULT_REVIEW_IDLE_MS,
   });
-  output.write(`${renderReviewBanner(handle, options.allowWrites === true)}\n`);
+  output.write(`${renderReviewBanner(handle, options.allowWrites === true, view)}\n`);
 
   if (options.onReady) {
     await options.onReady(handle);
@@ -111,7 +143,7 @@ export async function runReview(options: ReviewCommandOptions): Promise<number> 
     return 0;
   }
   if (shouldAutoOpen(options.open, process.stdout.isTTY === true)) {
-    openBrowser(handle.url);
+    openBrowser(reviewUrl(handle, view));
   }
 
   const stop = (): void => {

@@ -1,4 +1,4 @@
-// Pure keyboard-navigation state for `memo-log inbox`.
+// Pure keyboard-navigation state retained for ticket-browser compatibility.
 //
 // The reducer contains no I/O, so the key map, filtering, and rendering can be
 // tested without a TTY. The CLI loop owns raw mode and executes the returned
@@ -9,8 +9,7 @@ import type { Ticket, TicketState } from "../types/ticket.js";
 export type BrowserFilter = "inbox" | TicketState | "all";
 
 /**
- * Non-state filters that apply to every view. They come from `memo-log inbox
- * --category` / `--limit` and must survive filter cycling.
+ * Non-state filters that apply to every view and must survive filter cycling.
  */
 export interface BrowserScope {
   category?: Category | undefined;

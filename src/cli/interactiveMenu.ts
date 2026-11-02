@@ -10,6 +10,7 @@ import { loadEffectiveConfig } from "../engine/config.js";
 import { buildQueryPayload } from "../engine/contextQuery.js";
 import { CliError } from "../engine/errors.js";
 import { runSessionEnd, runSessionStart, runSessionStatus } from "../engine/sessionCommands.js";
+import { attributionStatus } from "../engine/attribution.js";
 import {
   renderGithubExport,
   writeGithubExport,
@@ -18,7 +19,6 @@ import {
 import { createKeyParser } from "./ticketBrowser.js";
 import { parseCategoryFilter, parseFileFilter, renderQuery } from "./query.js";
 import { renderCompact, runCompact } from "./compact.js";
-import { runInteractive as runInbox } from "./inbox.js";
 import {
   loadSessionPrefs,
   saveSessionPrefs,
@@ -42,7 +42,7 @@ export const ROOT_MENU: readonly MenuItem[] = [
   {
     id: "tickets",
     label: "Review tickets",
-    command: "memo-log inbox",
+    command: "memo-log review",
   },
   {
     id: "query",
@@ -69,16 +69,12 @@ export const ROOT_MENU: readonly MenuItem[] = [
     label: "Settings",
     command: "read .memolog.json",
   },
-  {
-    id: "review",
-    label: "Local review page",
-    command: "memo-log review",
-  },
 ];
 
 export const SESSION_MENU: readonly MenuItem[] = [
   { id: "session-start", label: "Start session", command: "memo-log session start <label>" },
   { id: "session-status", label: "Session status", command: "memo-log session status" },
+  { id: "session-attribution", label: "Attribution status", command: "memo-log session attribution" },
   { id: "session-end", label: "End session", command: "memo-log session end" },
 ];
 
@@ -93,8 +89,8 @@ export const EXPORT_MENU: readonly MenuItem[] = [
 ];
 
 export type PendingAction =
-  | { type: "inbox" }
   | { type: "session-status" }
+  | { type: "session-attribution" }
   | { type: "session-end" }
   | { type: "session-start"; label: string }
   | { type: "query-category"; category: string }
@@ -124,7 +120,7 @@ export type MenuEffect =
   | { type: "none" }
   | { type: "quit" }
   | { type: "execute"; action: PendingAction }
-  | { type: "open-inbox" };
+  | { type: "open-review" };
 
 export interface MenuKeyResult {
   state: InteractiveState;
@@ -153,10 +149,10 @@ export function quoteArg(value: string): string {
 
 export function commandFor(action: PendingAction): string {
   switch (action.type) {
-    case "inbox":
-      return "memo-log inbox";
     case "session-status":
       return "memo-log session status";
+    case "session-attribution":
+      return "memo-log session attribution";
     case "session-end":
       return "memo-log session end";
     case "session-start":
@@ -243,7 +239,7 @@ function activateItem(state: InteractiveState, item: MenuItem): MenuKeyResult {
       };
     case "tickets":
       return {
-        state: { ...state, pending: { type: "inbox" }, result: null, message: undefined },
+        state: { ...state, pending: { type: "review" }, result: null, message: undefined },
         effect: { type: "none" },
       };
     case "compact":
@@ -261,14 +257,14 @@ function activateItem(state: InteractiveState, item: MenuItem): MenuKeyResult {
         state: { ...state, pending: { type: "settings" }, result: null, message: undefined },
         effect: { type: "none" },
       };
-    case "review":
-      return {
-        state: { ...state, pending: { type: "review" }, result: null, message: undefined },
-        effect: { type: "none" },
-      };
     case "session-status":
       return {
         state: { ...state, pending: { type: "session-status" }, result: null, message: undefined },
+        effect: { type: "none" },
+      };
+    case "session-attribution":
+      return {
+        state: { ...state, pending: { type: "session-attribution" }, result: null, message: undefined },
         effect: { type: "none" },
       };
     case "session-end":
@@ -480,10 +476,10 @@ export function applyMenuKey(state: InteractiveState, key: string): MenuKeyResul
 
   if (state.pending) {
     if (key === "enter") {
-      if (state.pending.type === "inbox") {
+      if (state.pending.type === "review") {
         return {
           state: { ...state, pending: null },
-          effect: { type: "open-inbox" },
+          effect: { type: "open-review" },
         };
       }
       return {
@@ -502,15 +498,13 @@ export function applyMenuKey(state: InteractiveState, key: string): MenuKeyResul
     return item ? activateItem(selected, item) : { state: selected, effect: { type: "none" } };
   }
 
-  if (key === "up" || key === "k") {
+  if (key === "up" || key === "k" || key === "down" || key === "j") {
+    const next = clamp(state.selected + (key === "down" || key === "j" ? 1 : -1), items.length);
+    if (next === state.selected) {
+      return { state, effect: { type: "none" } };
+    }
     return {
-      state: { ...state, selected: clamp(state.selected - 1, items.length), message: undefined },
-      effect: { type: "none" },
-    };
-  }
-  if (key === "down" || key === "j") {
-    return {
-      state: { ...state, selected: clamp(state.selected + 1, items.length), message: undefined },
+      state: { ...state, selected: next, message: undefined },
       effect: { type: "none" },
     };
   }
@@ -520,6 +514,36 @@ export function applyMenuKey(state: InteractiveState, key: string): MenuKeyResul
   }
 
   return { state, effect: { type: "none" } };
+}
+
+const INK = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  text: "\x1b[38;2;238;233;220m",
+  muted: "\x1b[38;2;180;178;165m",
+  faint: "\x1b[38;2;137;141;127m",
+  accent: "\x1b[38;2;183;243;107m",
+  orange: "\x1b[38;2;255;112;67m",
+} as const;
+
+function inkOn(): boolean {
+  return process.env["NO_COLOR"] === undefined && process.env["TERM"] !== "dumb";
+}
+
+function ink(codes: string, value: string): string {
+  return inkOn() ? `${codes}${value}${INK.reset}` : value;
+}
+
+function wordmark(): string {
+  return `${ink(INK.bold + INK.text, "memo")}${ink(INK.bold + INK.accent, "-log")}`;
+}
+
+function hint(key: string, label: string): string {
+  return `${ink(INK.accent, key)} ${ink(INK.faint, label)}`;
+}
+
+function hints(pairs: ReadonlyArray<readonly [string, string]>): string {
+  return pairs.map(([key, label]) => hint(key, label)).join("   ");
 }
 
 function helpLines(): string[] {
@@ -537,7 +561,7 @@ function helpLines(): string[] {
     "  memo-log session start [label]",
     "  memo-log session status",
     "  memo-log session end",
-    "  memo-log inbox",
+    "  memo-log review",
     "  memo-log query --category <category>",
     "  memo-log query --structural --file <path>",
     "  memo-log compact --dry-run",
@@ -549,7 +573,7 @@ function helpLines(): string[] {
 }
 
 export function renderMenu(state: InteractiveState): string {
-  const lines: string[] = ["memo-log", ""];
+  const lines: string[] = [wordmark()];
 
   if (state.prompt) {
     const label = state.prompt.kind === "session-label"
@@ -557,38 +581,58 @@ export function renderMenu(state: InteractiveState): string {
       : state.prompt.kind === "query-category"
         ? "Category"
         : "Relative file path";
-    lines.push(label, `> ${state.prompt.value}_`, "", "enter confirms · esc cancels");
+    lines.push(
+      ink(INK.muted, label),
+      "",
+      `${ink(INK.accent, "┃")} ${ink(INK.text, state.prompt.value)}${ink(INK.accent, "▌")}`,
+      "",
+      hints([["enter", "confirm"], ["esc", "cancel"]]),
+    );
   } else if (state.pending) {
-    lines.push("Will run:", `  ${commandFor(state.pending)}`, "", "enter runs it · esc cancels");
+    lines.push(
+      "",
+      ink(INK.faint, "Will run:"),
+      `${ink(INK.accent, "┃")} ${ink(INK.text, commandFor(state.pending))}`,
+      "",
+      hints([["enter", "run"], ["esc", "cancel"]]),
+    );
   } else if (state.result) {
-    lines.push(`Ran: ${state.result.command}`, "", state.result.body);
+    lines.push(ink(INK.faint, "RESULT"), "", ink(INK.text, `Ran: ${state.result.command}`), "", state.result.body);
     if (state.result.body.trim().length === 0) {
       lines.push("No output.");
     }
     if (state.result.offerCompact) {
-      lines.push("", "Dry-run only. Press y to review `memo-log compact`, then enter to apply it.");
+      lines.push("", ink(INK.muted, "Dry-run only. Press y to review memo-log compact, then enter to apply it."));
     }
-    lines.push("", "esc returns to the menu");
+    lines.push("", hints([["esc", "back"]]));
   } else {
     const items = menuItems(state.menu);
-    const title = state.menu === "root" ? "Menu" : state.menu;
-    lines.push(title, "");
+    const kicker = state.menu === "root" ? "field manual" : state.menu;
+    lines.push(ink(INK.faint, kicker.toUpperCase()), "");
     items.forEach((item, index) => {
-      const marker = index === state.selected ? ">" : " ";
-      lines.push(`${marker} ${index + 1}. ${item.label}`);
-      lines.push(`     ${item.command}`);
+      const selected = index === state.selected;
+      const bar = ink(selected ? INK.accent : INK.faint, selected ? "┃" : "│");
+      const number = ink(selected ? INK.accent : INK.faint, String(index + 1));
+      const label = ink(selected ? INK.bold + INK.text : INK.muted, item.label);
+      lines.push(`${bar} ${number}  ${label}`);
     });
     if (items.length === 0) {
-      lines.push("Nothing to show.");
+      lines.push(ink(INK.muted, "Nothing to show."));
     }
-    lines.push("", "↑/↓ move · enter or a number selects · ? help · q quits");
+    const current = items[state.selected];
+    lines.push(
+      "",
+      ink(INK.faint, current?.command ?? ""),
+      "",
+      hints([["↑↓", "move"], ["enter", "open"], ["1-9", "jump"], ["?", "help"], ["q", "quit"]]),
+    );
   }
 
   if (state.message !== undefined) {
-    lines.push("", state.message);
+    lines.push("", ink(INK.orange, state.message));
   }
   if (state.help) {
-    lines.push("", ...helpLines());
+    lines.push("", ...helpLines().map((line) => ink(INK.muted, line)));
   }
   return lines.join("\n");
 }
@@ -598,6 +642,7 @@ export function renderCompactHelp(): string {
     "memo-log — local MCP server and interactive CLI for reference-anchored tickets.",
     "",
     "  npx memo-log                 keyboard menu when stdin is a TTY",
+    "  memo-log review              open the local review page",
     "  memo-log mcp -C <dir>        MCP server over stdio",
     "  memo-log scan [dir]          generate MEMO_LOG for CI and scripts",
     "",
@@ -617,10 +662,15 @@ export interface InteractiveMenuOptions {
   rootDir: string;
   input?: MenuInput | undefined;
   output?: NodeJS.WritableStream | undefined;
+  /** Test hook: replace the long-running local review server. */
+  openReview?: ((rootDir: string) => Promise<number>) | undefined;
 }
 
+const ENTER_SCREEN = "\u001b[?1049h";
+const LEAVE_SCREEN = "\u001b[?1049l";
+
 function clearScreen(): string {
-  return "\u001b[2J\u001b[H";
+  return "\u001b[H\u001b[2J";
 }
 
 async function executeAction(rootDir: string, action: PendingAction): Promise<{
@@ -629,11 +679,6 @@ async function executeAction(rootDir: string, action: PendingAction): Promise<{
 }> {
   const loaded = await loadEffectiveConfig({ targetDir: rootDir });
   const projectRoot = loaded.rootDir;
-  if (action.type === "session-start" || action.type === "session-end" || action.type === "session-status") {
-    // #region agent log
-    fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "interactiveMenu.ts:executeAction", message: "menu session action", data: { action: action.type, menuRoot: rootDir, projectRoot, sameRoot: rootDir === projectRoot }, timestamp: Date.now(), hypothesisId: "B" }) }).catch(() => {});
-    // #endregion
-  }
 
   switch (action.type) {
     case "session-start": {
@@ -662,6 +707,13 @@ async function executeAction(rootDir: string, action: PendingAction): Promise<{
         lines.push(`ticket ${result.session.ticketId}`);
       }
       return { body: lines.join("\n"), offerCompact: false };
+    }
+    case "session-attribution": {
+      const status = await attributionStatus(projectRoot);
+      return {
+        body: `Attribution spans: ${status.spanCount} (chain ${status.chainValid ? "valid" : "INVALID"})\nCaptured ${status.counts.captured}; survived rewrite ${status.counts.survived_rewrite}; unattributed ${status.counts.unattributed}.`,
+        offerCompact: false,
+      };
     }
     case "session-end": {
       const result = await runSessionEnd({ loadedConfig: loaded });
@@ -749,20 +801,9 @@ async function executeAction(rootDir: string, action: PendingAction): Promise<{
       return { body: lines.join("\n"), offerCompact: false };
     }
     case "review":
-      return {
-        body: [
-          "The review page is a long-running local server, so it runs from its own command.",
-          "Quit this menu and run:",
-          "",
-          "  memo-log review                 read-only",
-          "  memo-log review --allow-writes  approve, bounce, check items",
-          "",
-          "In VS Code or Cursor, open the printed URL with Simple Browser: Show.",
-        ].join("\n"),
-        offerCompact: false,
-      };
-    case "inbox":
-      return { body: "Opened memo-log inbox.", offerCompact: false };
+      // Selecting Review tickets opens the local page directly; this branch
+      // only exists so the reducer's action union stays exhaustive.
+      return { body: "Opening the local review page…", offerCompact: false };
     default: {
       const unreachable: never = action;
       return unreachable;
@@ -784,9 +825,13 @@ export async function runInteractiveMenu(options: InteractiveMenuOptions): Promi
     output.write(`${clearScreen()}${renderMenu(state)}\n`);
   };
 
+  const ownScreen = input.isTTY === true;
   input.setRawMode?.(true);
   input.resume?.();
   input.setEncoding?.("utf8");
+  if (ownScreen) {
+    output.write(ENTER_SCREEN);
+  }
   persist();
   draw();
 
@@ -803,6 +848,7 @@ export async function runInteractiveMenu(options: InteractiveMenuOptions): Promi
       input.off("error", onError);
     };
 
+    let screenLeft = false;
     const close = (code: number): void => {
       if (closed) {
         return;
@@ -815,6 +861,9 @@ export async function runInteractiveMenu(options: InteractiveMenuOptions): Promi
       input.setRawMode?.(false);
       input.pause?.();
       detach();
+      if (ownScreen && !screenLeft) {
+        output.write(LEAVE_SCREEN);
+      }
       output.write("\n");
       resolve(code);
     };
@@ -824,6 +873,7 @@ export async function runInteractiveMenu(options: InteractiveMenuOptions): Promi
         if (closed) {
           return;
         }
+        const previous = state;
         const result = applyMenuKey(state, key);
         state = result.state;
         if (result.effect.type === "quit") {
@@ -831,35 +881,33 @@ export async function runInteractiveMenu(options: InteractiveMenuOptions): Promi
           close(0);
           return;
         }
-        if (result.effect.type === "open-inbox") {
+        if (result.effect.type === "open-review") {
           paused = true;
-          input.setRawMode?.(false);
-          detach();
-          try {
-            await runInbox(
-              { rootDir: options.rootDir, interactive: true },
-              { input, output },
-            );
-          } catch (error) {
-            state = {
-              ...state,
-              result: {
-                command: "memo-log inbox",
-                body: error instanceof Error ? error.message : String(error),
-                offerCompact: false,
-              },
-            };
-          }
-          input.on("data", onData);
-          input.on("end", onEnd);
-          input.on("close", onEnd);
-          input.on("error", onError);
-          input.setRawMode?.(true);
-          input.resume?.();
-          paused = false;
           persist();
-          draw();
-          continue;
+          input.setRawMode?.(false);
+          input.pause?.();
+          detach();
+          if (ownScreen) {
+            output.write(LEAVE_SCREEN);
+            screenLeft = true;
+          }
+          const openReview =
+            options.openReview ??
+            (async (rootDir: string) => {
+              const { runReview } = await import("./review.js");
+              return await runReview({ rootDir, view: "inbox" });
+            });
+          let code = 0;
+          try {
+            code = await openReview(options.rootDir);
+          } catch (error) {
+            code = error instanceof Error ? 1 : 1;
+            output.write(
+              `\nmemo-log review failed: ${error instanceof Error ? error.message : String(error)}\n`,
+            );
+          }
+          close(code);
+          return;
         }
         if (result.effect.type === "execute") {
           const command = commandFor(result.effect.action);
@@ -885,6 +933,9 @@ export async function runInteractiveMenu(options: InteractiveMenuOptions): Promi
               },
             };
           }
+        }
+        if (result.effect.type === "none" && state === previous) {
+          continue;
         }
         persist();
         draw();

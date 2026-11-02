@@ -55,6 +55,17 @@ async function waitFor(read: () => string, needle: string): Promise<void> {
 }
 
 describe("interactive menu", () => {
+  it("keeps bare memo-log on the keyboard menu", async () => {
+    const input = fakeTty();
+    const output = new PassThrough();
+    const read = collect(output);
+    const exit = runCli([], { input, output });
+    await waitFor(read, "Review tickets");
+    expect(read()).not.toContain("Review URL (with token)");
+    input.write("q");
+    await expect(exit).resolves.toBe(0);
+  });
+
   it("prints compact help and returns when stdin is not a TTY", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
@@ -101,7 +112,7 @@ describe("interactive menu", () => {
     expect(commandFor({ type: "session-start", label: "auth refactor" })).toBe(
       'memo-log session start "auth refactor"',
     );
-    expect(commandFor({ type: "inbox" })).toBe("memo-log inbox");
+    expect(commandFor({ type: "review" })).toBe("memo-log review");
     expect(commandFor({ type: "query-category", category: "auth" })).toBe(
       "memo-log query --category auth",
     );
@@ -126,7 +137,7 @@ describe("interactive menu", () => {
     const help = applyMenuKey(createInteractiveState(), "?").state;
     const overlay = renderMenu(help);
     expect(overlay).toContain("Keys");
-    expect(overlay).toContain("memo-log inbox");
+    expect(overlay).toContain("memo-log review");
     expect(overlay).toContain("memo-log query --category <category>");
     expect(overlay).toContain("memo-log scan --agent-ui");
   });
@@ -180,23 +191,30 @@ describe("interactive menu", () => {
     await expect(exit).resolves.toBe(0);
   });
 
-  it("opens an empty inbox from the menu", async () => {
-    const root = await makeTempDir("memolog-menu-inbox-");
+  it("runs the local review page from the Review tickets menu item", async () => {
+    const root = await makeTempDir("memolog-menu-review-");
     await runCli(["init", root]);
     const input = fakeTty();
     const output = new PassThrough();
     const read = collect(output);
-    const exit = runInteractiveMenu({ rootDir: root, input, output });
+    const opened: string[] = [];
+    const exit = runInteractiveMenu({
+      rootDir: root,
+      input,
+      output,
+      openReview: async (dir) => {
+        opened.push(dir);
+        return 0;
+      },
+    });
 
     input.write("2");
     await waitFor(read, "Will run:");
-    expect(read()).toContain("memo-log inbox");
+    expect(read()).toContain("memo-log review");
     input.write("\r");
-    await waitFor(read, "No tickets match this filter.");
-    input.write("q");
-    await waitFor(read, "Review tickets");
-    input.write("q");
     await expect(exit).resolves.toBe(0);
+    expect(opened).toEqual([root]);
+    expect(read()).not.toContain("No tickets match this filter.");
   });
 
   it("keeps UI prefs out of scan output", async () => {

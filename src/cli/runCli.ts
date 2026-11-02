@@ -637,6 +637,7 @@ const buildProgram = (): Command => {
           ticket: result.ticket?.ticket,
           diffSummary: result.diffSummary,
           breakingChangeCount: result.breakingChangeCount,
+          warnings: result.warnings ?? [],
         })}\n`);
         return;
       }
@@ -649,6 +650,7 @@ const buildProgram = (): Command => {
       console.log(`Ticket: ${result.ticket.ticket.id}`);
       console.log(`Ticket JSON: ${result.ticket.jsonPath}`);
       console.log(`Ticket Markdown: ${result.ticket.markdownPath}`);
+      for (const warning of result.warnings ?? []) console.warn(`Warning: ${warning}`);
     });
 
   session
@@ -674,6 +676,54 @@ const buildProgram = (): Command => {
       }
       if (result.session.ticketId) {
         console.log(`ticket ${result.session.ticketId}`);
+      }
+    });
+
+  session
+    .command("checkpoint")
+    .requiredOption("--agent <id>", "Agent identifier recorded for this span")
+    .requiredOption("--path <path>", "Repository-relative file path")
+    .requiredOption("--start-line <n>", "1-based inclusive start line")
+    .requiredOption("--end-line <n>", "1-based inclusive end line")
+    .option("--session <id>", "Session id (defaults to the active session)")
+    .option("--model <name>", "Optional model identifier")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .description("Record an explicit attribution span in the local hash chain")
+    .action(async (options: { agent: string; path: string; startLine: string; endLine: string; session?: string; model?: string; dir: string; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { loadCurrentSession } = await import("../engine/sessions.js");
+      const { checkpointAttribution } = await import("../engine/attribution.js");
+      const active = loadCurrentSession(loadedConfig.rootDir);
+      const sessionId = options.session ?? active?.id;
+      if (!sessionId) throw new CliError("No active session. Start one or pass --session <id>.", ExitCode.ConfigError);
+      const result = await checkpointAttribution(loadedConfig.rootDir, {
+        sessionId,
+        agentId: options.agent,
+        ...(options.model !== undefined ? { model: options.model } : {}),
+        path: options.path,
+        startLine: parsePositiveInteger(options.startLine, "--start-line"),
+        endLine: parsePositiveInteger(options.endLine, "--end-line"),
+      });
+      if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
+      else console.log(`Attribution checkpoint ${result.span.id} recorded (${result.span.path}:${result.span.startLine}-${result.span.endLine}, seq ${result.span.seq}).`);
+    });
+
+  session
+    .command("attribution")
+    .argument("[id]", "Session id (defaults to the active session)")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output")
+    .description("Inspect attribution coverage and hash-chain status")
+    .action(async (id: string | undefined, options: { dir: string; json?: boolean }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const { attributionStatus } = await import("../engine/attribution.js");
+      const { loadCurrentSession } = await import("../engine/sessions.js");
+      const status = await attributionStatus(loadedConfig.rootDir, id ?? loadCurrentSession(loadedConfig.rootDir)?.id);
+      if (options.json) process.stdout.write(`${JSON.stringify(status)}\n`);
+      else {
+        console.log(`Attribution spans: ${status.spanCount} (chain ${status.chainValid ? "valid" : "INVALID"})`);
+        console.log(`Captured ${status.counts.captured}; survived rewrite ${status.counts.survived_rewrite}; unattributed ${status.counts.unattributed}.`);
       }
     });
 
@@ -738,7 +788,7 @@ const buildProgram = (): Command => {
     .option("--recent", "Show the most recent tickets")
     .option("--limit <n>", "Maximum results")
     .option("--board", "Render tickets grouped by state column (board view)")
-    .option("--interactive", "Open the keyboard menu")
+    .option("--interactive", "Open the local review page (requires a TTY)")
     .option("--json", "Machine-readable output")
     .action(async (targetDir: string, options: {
       state?: string;
@@ -758,20 +808,22 @@ const buildProgram = (): Command => {
         renderTicketsBoard,
       } = await import("./query.js");
 
-      if (options.interactive === true && options.json !== true) {
-        const { runInboxCommand } = await import("./inbox.js");
-        await runInboxCommand({
-          rootDir: loadedConfig.rootDir,
-          state: parseTicketStateFilter(options.state),
-          category: parseCategoryFilter(options.category),
-          limit: options.limit !== undefined
-            ? parsePositiveInteger(options.limit, "--limit")
-            : options.recent === true
-              ? 5
-              : undefined,
-          board: options.board === true,
-          interactive: true,
-        });
+      const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
+      const filtered =
+        options.state !== undefined ||
+        options.category !== undefined ||
+        options.limit !== undefined ||
+        options.recent === true;
+      const { shouldLaunchReview, runReview } = await import("./review.js");
+      if (
+        options.interactive === true &&
+        shouldLaunchReview({
+          tty,
+          ...(options.json !== undefined ? { json: options.json } : {}),
+          filtered,
+        })
+      ) {
+        await runReview({ rootDir: loadedConfig.rootDir, view: "inbox" });
         return;
       }
 
@@ -820,6 +872,28 @@ const buildProgram = (): Command => {
         parseTicketAction,
         transitionTicket,
       } = await import("../engine/ticketCommands.js");
+
+      if (action === "group") {
+        if (!value) throw new CliError(`Usage: memo-log ticket ${id} group <group-id>`, ExitCode.ConfigError);
+        const ticket = loadTicket(loadedConfig.rootDir, id);
+        if (!ticket) throw new CliError(`Ticket not found: ${id}`, ExitCode.ConfigError);
+        const group = ticket.groups.find((candidate) => candidate.id === value || candidate.id === `G:${value.replace(/^G:/, "")}`);
+        if (!group) throw new CliError(`Group not found on ticket ${id}: ${value}`, ExitCode.ConfigError);
+        const { listAttributionSpans } = await import("../engine/attribution.js");
+        const attributions = await listAttributionSpans(loadedConfig.rootDir, ticket.sessionId !== undefined ? { sessionId: ticket.sessionId } : {});
+        const expanded = {
+          ticketId: ticket.id,
+          group,
+          attributions: attributions.filter((span) => group.audit.some((ref) => ref.path === span.path && span.startLine <= ref.endLine && span.endLine >= ref.startLine)),
+        };
+        if (options.json) process.stdout.write(`${JSON.stringify(expanded)}\n`);
+        else {
+          console.log(`${group.id} ${group.kind} ${group.risk} — ${group.title}`);
+          for (const ref of group.audit) console.log(`  ${ref.path}:${ref.startLine}-${ref.endLine}${ref.symbol ? ` ${ref.symbol}` : ""}`);
+          for (const span of expanded.attributions) console.log(`  attribution ${span.path}:${span.startLine}-${span.endLine} ${span.agentId} (${span.confidence})`);
+        }
+        return;
+      }
 
       const ticketAction = action === "check" || action === "uncheck"
         ? undefined
@@ -884,43 +958,25 @@ const buildProgram = (): Command => {
     });
 
   program
-    .command("inbox")
-    .argument("[targetDir]", "Directory containing .memo-log/tickets", ".")
-    .description("Review tickets awaiting acceptance (keyboard-first)")
-    .option("--state <state>", "open, needs_review, done, or blocked")
-    .option("--category <category>", "Filter by change category")
-    .option("--limit <n>", "Maximum results")
-    .option("--interactive", "Force the keyboard menu")
-    .option("--json", "Machine-readable output")
-    .option("-q, --quiet", "Suppress human output")
-    .action(async (targetDir: string, options: {
-      state?: string;
-      category?: string;
-      limit?: string;
-      interactive?: boolean;
-      json?: boolean;
-      quiet?: boolean;
-    }) => {
-      const loadedConfig = await loadEffectiveConfig({ targetDir });
-      const {
-        parseCategoryFilter,
-        parseTicketStateFilter,
-      } = await import("./query.js");
-      const { runInboxCommand } = await import("./inbox.js");
-      const exitCode = await runInboxCommand({
-        rootDir: loadedConfig.rootDir,
-        state: parseTicketStateFilter(options.state),
-        category: parseCategoryFilter(options.category),
-        limit: options.limit !== undefined
-          ? parsePositiveInteger(options.limit, "--limit")
-          : undefined,
-        interactive: options.interactive === true,
-        json: options.json,
-        quiet: options.quiet,
-      });
-      if (exitCode !== 0) {
-        throw new CliError("Inbox command failed.", exitCode);
-      }
+    .command("claims")
+    .command("verify")
+    .argument("<file>", "JSON memo-log.claims/v1 bundle")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .option("--json", "Machine-readable output (default)")
+    .description("Verify claims against a ticket's deterministic groups")
+    .action(async (file: string, options: { dir: string }) => {
+      const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
+      const fs = await import("node:fs/promises");
+      let bundle: unknown;
+      try { bundle = JSON.parse(await fs.readFile(file, "utf8")) as unknown; }
+      catch (error) { throw new CliError(`Cannot read claims bundle: ${error instanceof Error ? error.message : String(error)}`, ExitCode.ConfigError); }
+      const { ClaimBundleSchema } = await import("../engine/claimVerification.js");
+      const { TypeScriptChangeEngine } = await import("../engine/changeEngine.js");
+      const parsed = ClaimBundleSchema.parse(bundle);
+      const { loadTicket } = await import("../engine/tickets.js");
+      const ticket = loadTicket(loadedConfig.rootDir, parsed.ticketId);
+      if (!ticket) throw new CliError(`Ticket not found: ${parsed.ticketId}`, ExitCode.ConfigError);
+      process.stdout.write(`${JSON.stringify(new TypeScriptChangeEngine().verifySummary(parsed, ticket))}\n`);
     });
 
   program
@@ -1438,24 +1494,50 @@ const buildProgram = (): Command => {
 
   program
     .command("review")
-    .description("Open the local review page (inbox, board, list, tickets) in your IDE browser")
+    .description("Open the local review page (inbox, board, context, cards, graph) in your IDE browser")
     .option("-C, --dir <path>", "Project directory", ".")
     .option("-p, --port <port>", "Port to bind on 127.0.0.1 (default: random)")
+    .addOption(new Option("--view <view>", "Initial review view").choices(["inbox", "board", "context", "graph"]).default("inbox"))
     .option("--allow-writes", "Enable approve, bounce, and check actions")
     .option("--open", "Open the system browser")
     .option("--no-open", "Do not open a browser")
     .option("--idle-minutes <n>", "Stop after n idle minutes", "30")
     .action(async (options: {
-      dir: string; port?: string; allowWrites?: boolean; open?: boolean; idleMinutes: string;
+      dir: string;
+      port?: string;
+      view: "inbox" | "board" | "context" | "graph";
+      allowWrites?: boolean;
+      open?: boolean;
+      idleMinutes: string;
     }) => {
       const loaded = await loadEffectiveConfig({ targetDir: options.dir });
       const { runReview } = await import("./review.js");
       await runReview({
         rootDir: loaded.rootDir,
         ...(options.port !== undefined ? { port: parseNonNegativeInteger(options.port, "--port") } : {}),
+        view: options.view,
         allowWrites: options.allowWrites === true,
         ...(options.open !== undefined ? { open: options.open } : {}),
         idleMinutes: parsePositiveInteger(options.idleMinutes, "--idle-minutes"),
+      });
+    });
+
+  program
+    .command("menu")
+    .description("Open the keyboard menu for sessions, queries, and exports")
+    .option("-C, --dir <path>", "Project directory", ".")
+    .action(async (options: { dir: string }) => {
+      if (process.stdin.isTTY !== true) {
+        throw new CliError(
+          "memo-log menu needs an interactive terminal. Use --json commands for scripts.",
+          ExitCode.ConfigError,
+        );
+      }
+      const loaded = await loadEffectiveConfig({ targetDir: options.dir });
+      await runInteractiveMenu({
+        rootDir: loaded.rootDir,
+        input: process.stdin,
+        output: process.stdout,
       });
     });
 
@@ -1661,7 +1743,7 @@ export const runCli = async (argv?: string[], io?: CliIo): Promise<number> => {
       return runInteractiveMenu({
         rootDir: process.cwd(),
         input,
-        output,
+        ...(io?.output !== undefined ? { output: io.output } : {}),
       });
     }
     output.write(`${renderCompactHelp()}\n`);
