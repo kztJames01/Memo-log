@@ -57,23 +57,13 @@ function createSessionId(startedAt: string, label: string | undefined): string {
 
 export function loadCurrentSession(rootDir: string): Session | null {
   const currentPath = join(rootDir, STATE_DIR, CURRENT_SESSION_FILE);
-  const exists = existsSync(currentPath);
-  if (!exists) {
-    // #region agent log
-    fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "sessions.ts:loadCurrentSession", message: "current session file missing", data: { rootDir, currentPath, exists: false }, timestamp: Date.now(), hypothesisId: "D" }) }).catch(() => {});
-    // #endregion
+  if (!existsSync(currentPath)) {
     return null;
   }
   try {
     const parsed = SessionSchema.safeParse(JSON.parse(readFileSync(currentPath, "utf8")));
-    // #region agent log
-    fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "sessions.ts:loadCurrentSession", message: "parsed current session", data: { rootDir, currentPath, exists: true, parseOk: parsed.success, issues: parsed.success ? [] : parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`), id: parsed.success ? parsed.data.id : undefined, status: parsed.success ? parsed.data.status : undefined }, timestamp: Date.now(), hypothesisId: "A" }) }).catch(() => {});
-    // #endregion
     return parsed.success ? parsed.data : null;
-  } catch (error) {
-    // #region agent log
-    fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "sessions.ts:loadCurrentSession", message: "current session read threw", data: { rootDir, currentPath, error: error instanceof Error ? error.message : String(error) }, timestamp: Date.now(), hypothesisId: "A" }) }).catch(() => {});
-    // #endregion
+  } catch {
     return null;
   }
 }
@@ -164,9 +154,6 @@ export function startSession(options: StartSessionOptions): StartSessionResult {
   });
 
   persistSession(rootDir, session);
-  // #region agent log
-  fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "sessions.ts:startSession", message: "session persisted", data: { rootDir, id: session.id, status: session.status, current: paths.current, record: paths.record, currentExists: existsSync(paths.current), recordExists: existsSync(paths.record) }, timestamp: Date.now(), hypothesisId: "D" }) }).catch(() => {});
-  // #endregion
   return { session, baselinePath: paths.baseline };
 }
 

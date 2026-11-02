@@ -37,8 +37,77 @@ export const ChecklistRuleSchema = z.enum([
   "relative_imports_resolve",
   "relative_imports_unresolved",
   "no_removed_exports",
+  "group_review",
 ]);
 export type ChecklistRule = z.infer<typeof ChecklistRuleSchema>;
+
+export const ChangeGroupKindSchema = z.enum([
+  "baseline",
+  "api_break",
+  "api_add",
+  "behavior",
+  "rename_move",
+  "reexport_churn",
+  "deps",
+  "generated",
+  "formatting",
+  "tests",
+  "config_ci",
+  "docs",
+  "security_sink",
+  "misc",
+]);
+export type ChangeGroupKind = z.infer<typeof ChangeGroupKindSchema>;
+
+export const ChangeGroupRiskSchema = z.enum(["P0", "P1", "P2", "P3"]);
+export type ChangeGroupRisk = z.infer<typeof ChangeGroupRiskSchema>;
+
+/** One deterministic, reference-only fact used to form a change group. */
+export interface ChangeFact {
+  id: string;
+  kindHints: ChangeGroupKind[];
+  path: string;
+  oldPath?: string | undefined;
+  symbol?: string | undefined;
+  oldSignature?: string | undefined;
+  newSignature?: string | undefined;
+  hunkId: string;
+  refs: AuditRef[];
+}
+
+/** One drill-down row inside a change group. Summary surfaces omit these. */
+export const AuditRefSchema = z
+  .object({
+    path: z.string().min(1),
+    startLine: z.number().int().min(1),
+    endLine: z.number().int().min(1),
+    ref: FileRefSchema,
+    contentHash: z.string().min(1).optional(),
+    symbol: z.string().min(1).optional(),
+    rule: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type AuditRef = z.infer<typeof AuditRefSchema>;
+
+export const ChangeGroupSchema = z
+  .object({
+    id: z.string().regex(/^G:[0-9a-f]{16}$/, "Group id must look like G:<16 hex chars>"),
+    kind: ChangeGroupKindSchema,
+    scopeKey: z.string().min(1),
+    title: z.string().min(1).max(200),
+    risk: ChangeGroupRiskSchema,
+    hunkIds: z.array(z.string().regex(/^H:[0-9a-f]{16}$/)).default([]),
+    factIds: z.array(z.string().regex(/^F:[0-9a-f]{16}$/)).default([]),
+    fileCount: z.number().int().min(0),
+    lineCount: z.number().int().min(0).default(0),
+    auditRefCount: z.number().int().min(0),
+    summaryStats: z.record(z.string(), z.number()),
+    audit: z.array(AuditRefSchema),
+  })
+  .strict();
+
+export type ChangeGroup = z.infer<typeof ChangeGroupSchema>;
 
 export const ChecklistItemSchema = z
   .object({
@@ -108,6 +177,8 @@ export const TicketSchema = z
     summary: z.string().min(1).max(1000),
     impactScore: z.number().min(0).max(1),
     changes: z.array(ChangeSetSchema),
+    /** Grouped review surface. Empty for tickets materialized before M1. */
+    groups: z.array(ChangeGroupSchema).default([]),
     checklist: z.array(ChecklistItemSchema),
     artifacts: z.array(ArtifactLinkSchema),
     blockedReason: z.string().min(1).max(500).optional(),

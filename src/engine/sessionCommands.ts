@@ -4,6 +4,7 @@
 // a deterministic diff against that snapshot, materializes a ticket, and writes
 // both JSON and Markdown. No MEMO_LOG output is rewritten by these commands.
 import { join } from "node:path";
+import { listAttributionSpans, rebindAttributionSpans } from "./attribution.js";
 
 import { CliError, ExitCode } from "./errors.js";
 import { GitService } from "./git.js";
@@ -38,6 +39,7 @@ export interface SessionCommandResult {
   ticket?: WriteTicketResult | undefined;
   diffSummary?: string | undefined;
   breakingChangeCount: number;
+  warnings?: string[] | undefined;
 }
 
 function scanDetailsForConfig(
@@ -55,6 +57,7 @@ function scanDetailsForConfig(
     {
       filter: config.filter,
       trackTypes: config.trackTypes,
+      corePaths: config.corePaths,
     },
   );
 }
@@ -87,9 +90,6 @@ export async function runSessionEnd(
 ): Promise<SessionCommandResult> {
   const rootDir = options.loadedConfig.rootDir;
   const active = loadCurrentSession(rootDir);
-  // #region agent log
-  fetch("http://127.0.0.1:7760/ingest/54e021d6-904f-4736-8544-68451fde7190", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8092ff" }, body: JSON.stringify({ sessionId: "8092ff", location: "sessionCommands.ts:runSessionEnd", message: "end loaded current session", data: { rootDir, found: active !== null, id: active?.id, status: active?.status }, timestamp: Date.now(), hypothesisId: "C" }) }).catch(() => {});
-  // #endregion
   if (!active) {
     throw new CliError(
       "No active session. Run `memo-log session start [label]` first.",
@@ -114,6 +114,7 @@ export async function runSessionEnd(
 
   const changed = diffResult.changes.some((change) => change.changeType !== "UNTOUCHED");
   if (!changed) {
+    await rebindAttributionSpans(rootDir, undefined, active.id);
     const completed = completeSession(rootDir, active, endedAt, undefined);
     writeStateAtomic(buildCurrentState(scan.extracts), rootDir);
     return {
@@ -131,9 +132,18 @@ export async function runSessionEnd(
     breakingChanges,
     weights: options.loadedConfig.config.ranking.weights,
     generatedAt: endedAt,
+    baselineMissing: baseline === null || Object.keys(baseline.files).length === 0,
     ...(baseCommit !== undefined ? { baseCommit } : {}),
   });
   const written = writeTicket(rootDir, materialized.ticket);
+  await rebindAttributionSpans(rootDir, materialized.ticket.groups.flatMap((group) => group.audit.map((ref) => ref.path)), active.id);
+  const attribution = await listAttributionSpans(rootDir, { sessionId: active.id });
+  const warnings = materialized.ticket.groups
+    .filter((group) => group.risk === "P0")
+    .filter((group) => !group.audit.some((ref) => attribution.some((span) =>
+      span.path === ref.path && span.startLine <= ref.endLine && span.endLine >= ref.startLine && span.confidence !== "unattributed",
+    )))
+    .map((group) => `P0 group ${group.id} has no captured attribution coverage; review it manually.`);
   const completed = completeSession(rootDir, active, endedAt, written.ticket.id);
   writeStateAtomic(buildCurrentState(scan.extracts), rootDir);
 
@@ -142,6 +152,7 @@ export async function runSessionEnd(
     ticket: written,
     diffSummary: materialized.ticket.summary,
     breakingChangeCount: breakingChanges.length,
+    warnings,
   };
 }
 

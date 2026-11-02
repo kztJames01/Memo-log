@@ -107,7 +107,8 @@ describe("session lifecycle and tickets", () => {
     expect(payload.ticket.changes[0]?.changeType).toBe("MODIFIED");
     expect(payload.ticket.changes[0]?.exportsAdded).toContain("resetPassword");
     expect(payload.ticket.changes[0]?.signaturesChanged).toContain("login");
-    expect(payload.ticket.checklist.length).toBeGreaterThanOrEqual(3);
+    expect(payload.ticket.checklist).toHaveLength(1);
+    expect(payload.ticket.checklist[0]?.rule).toBe("group_review");
     expect(payload.ticket.checklist.every((item) => /^\[.+:\d+(?::\d+)?\]$/.test(item.ref))).toBe(true);
     expect(payload.ticket.checklist.every((item) => item.verified)).toBe(true);
     expect(payload.ticket.artifacts.some((item) => item.kind === "file")).toBe(true);
@@ -158,7 +159,7 @@ describe("session lifecycle and tickets", () => {
 });
 
 describe("ticket materialization", () => {
-  it("is deterministic and produces at least three checklist items", () => {
+  it("is deterministic and produces one grouped review item", () => {
     const before: AstExtract[] = [
       {
         file: "src/auth/login.ts",
@@ -214,9 +215,10 @@ describe("ticket materialization", () => {
 
     expect(second.ticket).toEqual(first.ticket);
     expect(second.markdown).toBe(first.markdown);
-    expect(first.ticket.checklist.length).toBeGreaterThanOrEqual(3);
+    expect(first.ticket.groups).toHaveLength(1);
+    expect(first.ticket.checklist).toHaveLength(1);
+    expect(first.ticket.checklist[0]?.rule).toBe("group_review");
     expect(first.ticket.impactScore).toBeGreaterThan(0);
-    expect(first.ticket.checklist.some((item) => item.rule === "signature_changed")).toBe(true);
-    expect(first.ticket.checklist.some((item) => item.rule === "export_added")).toBe(true);
+    expect(first.ticket.groups[0]?.kind).toBe("api_break");
   });
 });

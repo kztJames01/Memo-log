@@ -159,12 +159,11 @@ describe("ticket state transitions", () => {
     const again = markChecklistItem({ rootDir: root, ticketId: id, item: first.id, evidence: first.ref });
     expect(again.changed).toBe(false);
 
-    const second = ticket!.checklist[1]!;
-    markChecklistItem({ rootDir: root, ticketId: id, item: "2", evidence: "test:second item" });
+    markChecklistItem({ rootDir: root, ticketId: id, item: "1", evidence: first.ref });
     const reloaded = loadTicket(root, id)!;
-    expect(reloaded.checklist[1]?.status).toBe("done");
-    expect(checklistProgress(reloaded).done).toBeGreaterThanOrEqual(2);
-    expect(second.id).toBe(reloaded.checklist[1]?.id);
+    expect(reloaded.checklist[0]?.status).toBe("done");
+    expect(checklistProgress(reloaded).done).toBe(1);
+    expect(reloaded.checklist[0]?.id).toBe(first.id);
   });
 });
 

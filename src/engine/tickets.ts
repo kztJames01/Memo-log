@@ -8,6 +8,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
 import { writeFileAtomicSync } from "./atomicWrite.js";
+import { buildGroupChecklist } from "./changeGroups.js";
+import { TypeScriptChangeEngine } from "./changeEngine.js";
 import { CliError, ExitCode } from "./errors.js";
 import {
   type BreakingChange,
@@ -58,6 +60,8 @@ export interface MaterializeTicketInput {
   generatedAt: string;
   /** Git HEAD at session end, when the tree is a repository. */
   baseCommit?: string | undefined;
+  /** True when the session baseline was null or empty. */
+  baselineMissing?: boolean | undefined;
 }
 
 export interface MaterializeTicketResult {
@@ -544,7 +548,16 @@ export function materializeTicket(
 
   const changedPaths = new Set(changes.map((change) => change.path));
   const tests = relatedTests(changedPaths, extracts);
-  const checklist = buildChecklist(ticketId, changes, extracts, tests);
+  const { groups } = new TypeScriptChangeEngine().analyze({
+    changes,
+    fileDiffs: changed,
+    extracts,
+    baselineMissing: input.baselineMissing === true,
+    dependencyCounts,
+  });
+  const checklist = groups.length > 0
+    ? buildGroupChecklist(ticketId, groups)
+    : buildChecklist(ticketId, changes, extracts, tests);
 
   const impactScore = changes.length > 0
     ? Math.max(...changes.map((change) => change.impactScore))
@@ -558,7 +571,7 @@ export function materializeTicket(
   const summaryParts = [
     changeSummary,
     `${breakingChanges.length} breaking change(s)`,
-    `${checklist.length} checklist item(s)`,
+    groups.length > 0 ? `${groups.length} group(s)` : `${checklist.length} checklist item(s)`,
   ];
   const summary = summaryParts.join("; ");
   const title = session.label
@@ -583,6 +596,7 @@ export function materializeTicket(
     summary: summary.slice(0, 1000),
     impactScore,
     changes,
+    groups,
     checklist,
     artifacts,
     stateHistory: [
@@ -630,6 +644,22 @@ export function renderTicketMarkdown(ticket: Ticket): string {
   lines.push("", "## Checklist", "");
   for (const item of ticket.checklist) {
     lines.push(`- [${item.status === "done" ? "x" : " "}] ${item.text} ${item.ref}`);
+  }
+
+  if (ticket.groups.length > 0) {
+    lines.push("", "## Groups", "");
+    ticket.groups.forEach((group, index) => {
+      const item = ticket.checklist[index];
+      lines.push(
+        `- [${item?.status === "done" ? "x" : " "}] ${group.risk} \`${group.kind}\` ${group.scopeKey} — ${group.fileCount} file(s), ${group.auditRefCount} audit ref(s)`,
+      );
+      for (const ref of group.audit.slice(0, 20)) {
+        lines.push(`  - ${ref.ref}${ref.symbol !== undefined ? ` (${ref.symbol})` : ""}`);
+      }
+      if (group.audit.length > 20) {
+        lines.push(`  - … ${group.audit.length - 20} more audit ref(s)`);
+      }
+    });
   }
 
   if (ticket.artifacts.length > 0) {
