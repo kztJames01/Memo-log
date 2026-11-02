@@ -5,23 +5,24 @@ export type SignificanceLevel = "high" | "medium" | "low";
 export interface SignificanceOptions {
   filter: "trivial" | "logic" | "all";
   trackTypes: boolean;
+  /** Repo-relative directory prefixes considered implementation core. */
+  corePaths?: readonly string[] | undefined;
 }
 
 const DEFAULT_OPTIONS: SignificanceOptions = {
   filter: "logic",
   trackTypes: false,
+  corePaths: [
+    "src/engine/",
+    "src/cli/",
+    "src/parsers/",
+    "src/security/",
+    "src/output/",
+  ],
 };
 
 const HIGH_KINDS: readonly ExportKind[] = ["function", "class"];
 const LOW_KINDS: readonly ExportKind[] = ["type"];
-
-const CORE_DIR_PATTERNS = [
-  "src/engine/",
-  "src/cli/",
-  "src/parsers/",
-  "src/security/",
-  "src/output/",
-];
 
 const CONFIG_NOISE_NAMES = [
   "Config",
@@ -35,8 +36,8 @@ const CONFIG_NOISE_NAMES = [
   "Result",
 ];
 
-function isCorePath(filePath: string): boolean {
-  return CORE_DIR_PATTERNS.some((p) => filePath.includes(p));
+function isCorePath(filePath: string, corePaths: readonly string[]): boolean {
+  return corePaths.some((prefix) => filePath.startsWith(prefix));
 }
 
 function isConfigNoiseName(name: string): boolean {
@@ -50,16 +51,18 @@ export function scoreExport(
 ): SignificanceLevel {
   const opts = { ...DEFAULT_OPTIONS, ..._options };
 
-  if (opts.filter === "all") return "high";
-  if (opts.filter === "trivial") return "high";
-
   const kind = exp.kind;
-
-  if (HIGH_KINDS.includes(kind as ExportKind)) return "high";
 
   if (!opts.trackTypes && LOW_KINDS.includes(kind as ExportKind)) return "low";
 
-  const inCorePath = isCorePath(filePath);
+  if (opts.filter === "all") return "high";
+  if (HIGH_KINDS.includes(kind as ExportKind)) return "high";
+
+  // "trivial" is deliberately narrower than "logic": it retains public
+  // callable surfaces but suppresses constants and path-based heuristics.
+  if (opts.filter === "trivial") return "low";
+
+  const inCorePath = isCorePath(filePath, opts.corePaths ?? DEFAULT_OPTIONS.corePaths ?? []);
   const isNoise = isConfigNoiseName(exp.name);
 
   if (inCorePath && !isNoise) return "medium";
