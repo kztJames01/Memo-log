@@ -166,6 +166,7 @@ function extractExports(
       specifiers?: unknown[];
       source?: { value: string };
       default?: boolean;
+      exportKind?: string;
     };
 
     const loc = getLocation(babelNode);
@@ -214,11 +215,12 @@ function extractExports(
               type: string;
               local: { name: string };
               exported: { name: string };
+              exportKind?: string;
               loc?: { start: { line: number; column: number } };
             };
             exports.push({
               name: specifier.exported?.name || specifier.local?.name || "unknown",
-              kind: "const",
+              kind: babelNode.exportKind === "type" || specifier.exportKind === "type" ? "type" : "const",
               line: getLocation(specifier).line,
               column: getLocation(specifier).column,
             });
@@ -250,7 +252,7 @@ function extractExports(
       case "ExportAllDeclaration": {
         exports.push({
           name: babelNode.source?.value || "*",
-          kind: "default",
+          kind: babelNode.exportKind === "type" ? "type" : "default",
           line: loc.line,
           column: loc.column,
         });

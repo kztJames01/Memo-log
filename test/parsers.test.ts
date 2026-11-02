@@ -160,6 +160,19 @@ describe("jsTsParser", () => {
       expect(extraction.exports.find((e) => e.name === "Baz")?.kind).toBe("class");
     });
 
+    it("should preserve type-only export kinds", () => {
+      const code = `
+        export type { User } from "./types";
+        export { createUser } from "./users";
+      `;
+      const result = jsTsParser.parse(code, "test.ts");
+      expect(result.success).toBe(true);
+
+      const extraction = jsTsParser.extract(result.ast!, "test.ts", code);
+      expect(extraction.exports.find((entry) => entry.name === "User")?.kind).toBe("type");
+      expect(extraction.exports.find((entry) => entry.name === "createUser")?.kind).toBe("const");
+    });
+
     it("should extract default exports", () => {
       const code = `
         export default function main() { }
