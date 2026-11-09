@@ -22,6 +22,7 @@ export const REVIEW_STATE_LABEL: Record<TicketState, string> = {
   needs_review: "In review",
   blocked: "Blocked",
   done: "Done",
+  superseded: "Superseded",
 };
 
 export const REVIEW_STATE_ORDER: readonly TicketState[] = [
@@ -29,6 +30,7 @@ export const REVIEW_STATE_ORDER: readonly TicketState[] = [
   "needs_review",
   "blocked",
   "done",
+  "superseded",
 ];
 
 export const REVIEW_QUEUE_ORDER: readonly TicketState[] = [
@@ -36,12 +38,15 @@ export const REVIEW_QUEUE_ORDER: readonly TicketState[] = [
   "open",
   "blocked",
   "done",
+  "superseded",
 ];
 
 export function reviewPriorityOf(ticket: Ticket): ReviewPriority {
-  if (ticket.impactScore >= 0.75) return "urgent";
-  if (ticket.impactScore >= 0.5) return "high";
-  if (ticket.impactScore >= 0.25) return "medium";
+  const risk = ticket.groups.reduce<string | undefined>((highest, group) =>
+    highest === undefined || group.risk < highest ? group.risk : highest, undefined);
+  if (risk === "P0") return "urgent";
+  if (risk === "P1") return "high";
+  if (risk === "P2") return "medium";
   return "low";
 }
 
@@ -103,7 +108,6 @@ export interface ReviewTicketSummary {
   title: string;
   state: TicketState;
   priority: ReviewPriority;
-  impactScore: number;
   createdAt: string;
   updatedAt: string;
   sessionId?: string;
@@ -132,7 +136,6 @@ export function toReviewTicketSummary(ticket: Ticket): ReviewTicketSummary {
     title: ticket.title,
     state: ticket.state,
     priority: reviewPriorityOf(ticket),
-    impactScore: ticket.impactScore,
     createdAt: ticket.createdAt,
     updatedAt: ticket.updatedAt,
     ...(ticket.sessionId !== undefined ? { sessionId: ticket.sessionId } : {}),
@@ -160,10 +163,11 @@ export interface ReviewCounts {
   needs_review: number;
   blocked: number;
   done: number;
+  superseded: number;
 }
 
 export function reviewCounts(tickets: readonly Ticket[]): ReviewCounts {
-  const counts: ReviewCounts = { open: 0, needs_review: 0, blocked: 0, done: 0 };
+  const counts: ReviewCounts = { open: 0, needs_review: 0, blocked: 0, done: 0, superseded: 0 };
   for (const ticket of tickets) {
     counts[ticket.state] += 1;
   }
@@ -214,7 +218,7 @@ function groupTickets(
   keepEmpty = false,
 ): ReviewGroup[] {
   return order
-    .filter((state) => includeDone || state !== "done")
+    .filter((state) => includeDone || (state !== "done" && state !== "superseded"))
     .map((state) => {
       const rows = tickets.filter((ticket) => ticket.state === state);
       return {
@@ -234,7 +238,7 @@ export function buildInboxModel(
 ): ReviewInboxModel {
   const includeDone = options.includeDone === true;
   const queue = sortReviewTickets(tickets).filter(
-    (ticket) => includeDone || ticket.state !== "done",
+    (ticket) => includeDone || (ticket.state !== "done" && ticket.state !== "superseded"),
   );
   const filtered = filterReviewTickets(queue, filters);
   const visible =

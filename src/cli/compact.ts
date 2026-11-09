@@ -31,7 +31,7 @@ export const COMPACT_SIGNIFICANCE_THRESHOLDS: Record<CompactSignificance, number
 export const CompactTicketSummarySchema = z
   .object({
     id: z.string().regex(/^T-[0-9a-f]{12}$/),
-    state: z.enum(["open", "needs_review", "done", "blocked"]),
+    state: z.enum(["open", "needs_review", "done", "blocked", "superseded"]),
     impactScore: z.number().min(0).max(1),
     createdAt: z.string().datetime(),
   })

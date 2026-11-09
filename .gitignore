@@ -10,10 +10,11 @@ MEMO_LOG.md
 MEMO_LOG.json
 .ai-memory/
 .opencode/*
-!.opencode/commands/
+.opencode/commands/
 .opencode/commands/*
-!.opencode/commands/memo.md
+.opencode/commands/memo.md
 rust/target/
 .cursor/
 frontend/node_modules/
 frontend/dist/
+.claude/*

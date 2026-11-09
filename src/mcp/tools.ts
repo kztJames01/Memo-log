@@ -222,11 +222,16 @@ const activeReviewHandles = new Map<string, ReviewServerHandle>();
 const MarkChecklistArgsSchema = z
   .object({
     ticketId: z.string().regex(/^T-[0-9a-f]{12}$/),
-    item: z.string().min(1),
+    item: z.string().min(1).optional(),
+    groupId: z.string().regex(/^G:[0-9a-f]{16}$/).optional(),
+    bulk: z.enum(["all", "p2_or_lower"]).optional(),
     status: z.enum(["pending", "done"]).optional(),
     evidence: z.string().min(1).max(200).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.item !== undefined || value.groupId !== undefined || value.bulk !== undefined, {
+    message: "Provide an item, groupId, or bulk scope.",
+  });
 
 export interface McpToolDefinition {
   name: string;
@@ -245,7 +250,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
         q: { type: "string", description: "Search id, title, summary, label, category, or path" },
         priority: { type: "string", enum: ["urgent", "high", "medium", "low"] },
         category: { type: "string" },
-        state: { type: "string", enum: ["open", "needs_review", "done", "blocked"] },
+        state: { type: "string", enum: ["open", "needs_review", "done", "blocked", "superseded"] },
         includeDone: { type: "boolean", default: false },
         limit: { type: "integer", minimum: 1, maximum: 100 },
       },
@@ -262,7 +267,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
         q: { type: "string", description: "Search id, title, summary, label, category, or path" },
         priority: { type: "string", enum: ["urgent", "high", "medium", "low"] },
         category: { type: "string" },
-        state: { type: "string", enum: ["open", "needs_review", "done", "blocked"] },
+        state: { type: "string", enum: ["open", "needs_review", "done", "blocked", "superseded"] },
       },
       additionalProperties: false,
     },
@@ -313,7 +318,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       properties: {
         limit: { type: "integer", minimum: 1, maximum: 100, default: 10 },
-        state: { type: "string", enum: ["open", "needs_review", "done", "blocked"] },
+        state: { type: "string", enum: ["open", "needs_review", "done", "blocked", "superseded"] },
         category: { type: "string" },
         risk: { type: "string", enum: ["P0", "P1", "P2", "P3"] },
         kind: { type: "string", enum: ChangeGroupKindSchema.options },
@@ -356,7 +361,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
       type: "object",
       properties: {
         limit: { type: "integer", minimum: 1, maximum: 100, default: 10 },
-        state: { type: "string", enum: ["open", "needs_review", "done", "blocked"] },
+        state: { type: "string", enum: ["open", "needs_review", "done", "blocked", "superseded"] },
         category: { type: "string", description: "Change category filter" },
         risk: { type: "string", enum: ["P0", "P1", "P2", "P3"] },
         kind: { type: "string", enum: ChangeGroupKindSchema.options },
@@ -575,13 +580,15 @@ export const MCP_WRITE_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         ticketId: { type: "string", pattern: "^T-[0-9a-f]{12}$" },
         item: { type: "string", description: "Checklist item id (C-...) or 1-based index" },
+        groupId: { type: "string", pattern: "^G:[0-9a-f]{16}$", description: "Approve or undo one change group" },
+        bulk: { type: "string", enum: ["all", "p2_or_lower"], description: "Approve all groups or all P2/P3 groups" },
         status: { type: "string", enum: ["pending", "done"], default: "done" },
         evidence: {
           type: "string",
           description: "Required when marking done: [file:line], commit sha, test:<name>, or log:<hash>",
         },
       },
-      required: ["ticketId", "item"],
+      required: ["ticketId"],
       additionalProperties: false,
     },
   },
@@ -647,7 +654,6 @@ function summarizeTicket(ticket: Ticket): Record<string, unknown> {
     title: ticket.title,
     state: ticket.state,
     summary: ticket.summary,
-    impactScore: ticket.impactScore,
     createdAt: ticket.createdAt,
     updatedAt: ticket.updatedAt,
     ...(ticket.sessionId !== undefined ? { sessionId: ticket.sessionId } : {}),
@@ -682,6 +688,7 @@ function ticketCounts(tickets: readonly Ticket[]): Record<string, number> {
     needs_review: 0,
     done: 0,
     blocked: 0,
+    superseded: 0,
   };
   for (const ticket of tickets) {
     counts[ticket.state] = (counts[ticket.state] ?? 0) + 1;
@@ -1106,7 +1113,9 @@ async function callMcpToolPayload(
       const result = markChecklistItem({
         rootDir: context.rootDir,
         ticketId: parsed.ticketId,
-        item: parsed.item,
+        item: parsed.item ?? "",
+        ...(parsed.groupId !== undefined ? { groupId: parsed.groupId } : {}),
+        ...(parsed.bulk !== undefined ? { bulk: parsed.bulk } : {}),
         status: parsed.status ?? "done",
         evidence: parsed.evidence,
       });

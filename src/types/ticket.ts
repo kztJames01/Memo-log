@@ -22,7 +22,7 @@ export const EVIDENCE_MESSAGE =
 // [file:line] reference. Human-only work is represented by an explicit TODO
 // placeholder, never by generated intent.
 
-export const TicketStateSchema = z.enum(["open", "needs_review", "done", "blocked"]);
+export const TicketStateSchema = z.enum(["open", "needs_review", "done", "blocked", "superseded"]);
 export type TicketState = z.infer<typeof TicketStateSchema>;
 
 export const ChecklistRuleSchema = z.enum([
@@ -119,6 +119,8 @@ export const ChecklistItemSchema = z
     status: z.enum(["pending", "done"]).default("pending"),
     /** True when the fact was derived from a deterministic scan. */
     verified: z.boolean(),
+    /** Group reviewed by this row; absent on legacy checklist rows. */
+    groupId: z.string().regex(/^G:[0-9a-f]{16}$/).optional(),
     /**
      * Evidence attached when the item was checked off (F-12). Required to
      * mark an item done; cleared when the item returns to pending.
@@ -182,6 +184,8 @@ export const TicketSchema = z
     checklist: z.array(ChecklistItemSchema),
     artifacts: z.array(ArtifactLinkSchema),
     blockedReason: z.string().min(1).max(500).optional(),
+    supersededBy: z.string().regex(/^T-[0-9a-f]{12}$/).optional(),
+    staleReason: z.string().min(1).max(500).optional(),
     stateHistory: z.array(TicketStateEventSchema).default([]),
   })
   .strict();

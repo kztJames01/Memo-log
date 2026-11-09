@@ -855,6 +855,8 @@ const buildProgram = (): Command => {
     .argument("[value]", "Block/bounce reason, or checklist item id/index for check/uncheck")
     .argument("[evidence]", "Evidence for check: [file:line], commit sha, test:<name>, or log:<hash>")
     .option("--evidence <ref>", "Evidence for check, same forms as the positional argument")
+    .option("--group <group-id>", "Check or uncheck a change group")
+    .option("--approve <scope>", "Bulk check groups: all | p2_or_lower")
     .option("-C, --dir <path>", "Project directory", ".")
     .option("--json", "Machine-readable output")
     .description("Print or transition one deterministic ticket")
@@ -863,7 +865,7 @@ const buildProgram = (): Command => {
       action: string | undefined,
       value: string | undefined,
       evidence: string | undefined,
-      options: { dir: string; json?: boolean; evidence?: string },
+      options: { dir: string; json?: boolean; evidence?: string; group?: string; approve?: string },
     ) => {
       const loadedConfig = await loadEffectiveConfig({ targetDir: options.dir });
       const { loadTicket } = await import("../engine/tickets.js");
@@ -900,7 +902,11 @@ const buildProgram = (): Command => {
         : parseTicketAction(action);
 
       if (action === "check" || action === "uncheck") {
-        if (value === undefined || value.trim().length === 0) {
+        const bulk = options.approve;
+        if (bulk !== undefined && bulk !== "all" && bulk !== "p2_or_lower") {
+          throw new CliError("--approve must be all or p2_or_lower.", ExitCode.ConfigError);
+        }
+        if (value === undefined && options.group === undefined && bulk === undefined) {
           throw new CliError(
             `Usage: memo-log ticket ${id} ${action} <item-id|index>${action === "check" ? " <evidence>" : ""}`,
             ExitCode.ConfigError,
@@ -909,7 +915,9 @@ const buildProgram = (): Command => {
         const result = markChecklistItem({
           rootDir: loadedConfig.rootDir,
           ticketId: id,
-          item: value,
+          item: value ?? "",
+          ...(options.group !== undefined ? { groupId: options.group } : {}),
+          ...(bulk !== undefined ? { bulk: bulk as "all" | "p2_or_lower" } : {}),
           status: action === "check" ? "done" : "pending",
           evidence: options.evidence ?? evidence,
         });

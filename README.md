@@ -74,6 +74,20 @@ has it: `memo-log ticket <id> check <item> "[src/a.ts:3]"`.
 
 Optional config lives in `.memolog.json`; create it with `memo-log init .`.
 
+### Session attribution
+
+Record explicit agent-written ranges in the local SQLite hash chain with
+`memo-log session checkpoint --agent <id> --path <file> --start-line <n> --end-line <n>`.
+Inspect them with `memo-log session attribution [session-id]`. Whitespace-only
+rewrites can be rebound from token hashes; missing or ambiguous matches remain
+unattributed. P0 groups without captured coverage produce a warning and remain
+reviewable.
+
+When a human chooses to document agent assistance in a commit, use trailers
+such as `Assisted-by: <agent-id>` and `Memo-log-Session: <session-id>`. These
+trailers are optional and memo-log does not create commits. Do not use
+`Co-authored-by` for agents.
+
 ## Why
 
 AI tools write code faster than anyone can review it. `memo-log` is a
@@ -99,8 +113,8 @@ check. Nothing is inferred from prose or a model.
 
 - **Session tickets** — `session start` / `session end` turns a work session into
   a deterministic ticket with a mechanically derived checklist.
-- **Keyboard inbox** — `memo-log inbox` reviews and accepts tickets without a
-  mouse.
+- **Local review** — `memo-log review` opens the loopback review page; bare
+  `memo-log` opens the keyboard menu, whose Review tickets item launches it.
 - **MCP server** — `memo-log mcp` exposes local, read-mostly tools to Claude Code,
   Cursor, and OpenCode over stdio, with opt-in Streamable HTTP for remote access.
 - **Context packs** — `scan --export-context` ranks, deduplicates, and
@@ -124,7 +138,7 @@ check. Nothing is inferred from prose or a model.
 | `memo-log session start <label>` | Snapshot a baseline |
 | `memo-log session end` | Rescan, diff, write a ticket |
 | `memo-log tickets [dir] --recent` | List tickets |
-| `memo-log inbox` | Keyboard review of open tickets |
+| `memo-log review` | Open the local ticket review page |
 | `memo-log ticket <id> accept\|done\|block "reason"\|reopen` | Move a ticket |
 | `memo-log index [dir]` | Build the local SQLite index (`.memo-log/index.sqlite`) |
 | `memo-log query [dir] --category auth` | Ranked, reference-anchored slice |
@@ -140,7 +154,7 @@ check. Nothing is inferred from prose or a model.
 memo-log session start "auth refactor" -C ./my-project
 # ... edit code ...
 memo-log session end -C ./my-project
-memo-log inbox -C ./my-project
+memo-log review -C ./my-project
 ```
 
 `session end` rescans, diffs against the baseline, and writes
@@ -153,8 +167,8 @@ open → needs_review → done
 ```
 
 Every transition appends a timestamped event with actor `human` to the ticket.
-Tickets are JSON files under `.memo-log/tickets/`; `memo-log inbox` is the
-keyboard browser and `memo-log tickets --help` lists the filters.
+Tickets are JSON files under `.memo-log/tickets/`; `memo-log review` is the
+human review surface and `memo-log tickets --help` lists the filters.
 
 ### MCP server
 
@@ -193,7 +207,7 @@ tickets and pull context without a model call for the browse step.
 ## VS Code extension
 
 The VS Code extension is archived at git tag `extension-archive-v0`. Current
-human review is `memo-log` (TTY menu) and `memo-log inbox`. Agents use MCP.
+human review is `memo-log` (TTY menu) and `memo-log review`. Agents use MCP.
 
 ## Security
 

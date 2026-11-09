@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Node.js >= 22.13.0** is now required; the built-in `node:sqlite` index needs it. CI runs Node 22.x and 24.x.
+- **Done-when evidence (F-12).** Checking a checklist item now requires evidence (`[file:line]`, commit sha, `test:<name>`, or `log:<hash>`), and `ticket done` is refused until every item is checked with evidence. This applies to the CLI, inbox, MCP `mark_checklist_item` (new `evidence` argument), and the review page.
+
+### Fixed
+- `memo-log index` no longer stores Markdown, JSON, or other unsupported files as symbol-less rows; it indexes the same parseable set as `scan`. Rows an older build stored for such files are removed on the next run.
+
 ### Added
+- Index conflict rules: breaking-change detection (changed or removed exports with importing files listed) in every `memo-log index` run; stale reads, concurrent edits, branch drift, card drift, and compare-and-swap symbol writes via the index session API. `memo-log index --conflicts` also checks open sessions and cards.
+- Index parity corpus (`test/fixtures/index-parity`, regenerate with `npm run parity:update`) and canonical `dumpIndex` for byte-for-byte engine comparison.
+- `npm run benchmark:index`: cold, warm, and incremental index timings (median/p95) on synthetic wide/deep repos or `--repo <dir>`.
+- `memo-log review`: a loopback-only local page (inbox, board, list, ticket, cards) for the IDE's integrated browser. Random port, URL token, `Host`/`Origin` checks, strict CSP, embedded assets, idle timeout. Read-only unless started with `--allow-writes`; actions call the same core functions as the CLI.
+- Typed memory cards (`memo-log card add|list|show`, `.memo-log/cards.json`): `preference`, `decision`, `constraint`, `convention`, each with required references, explicit replacement links, repo/folder/ticket scope, and a per-card hash.
+- Scoped cards in `memo-log query --cards`, `scan --export-context --cards`, and MCP `query_context` (`includeCards`), size-capped and counted against the token budget.
+- `memo-log index [dir]`: deterministic SQLite index at `.memo-log/index.sqlite` (schema 2) with files, symbols, import/define edges, a content-addressed parse cache, and a monotonic log. Warm runs skip unchanged files by size + mtime; `--rebuild` forces a re-read. `memo-log mcp` holds the index handle for the process lifetime and reports `index` counts on tool payloads.
+- `scripts/install.sh`, served at `/install`: `curl -fsSL https://memo-log.netlify.app/install | bash`. Checks Node 22.13+, falls back to a user prefix without `sudo`, supports `DRY_RUN=1`.
+- `memo-log --version`.
+- `memo-log` with no arguments opens a keyboard menu on a TTY (session, inbox, query, compact, export, conflicts, settings) and prints compact help when stdin is not a TTY. UI state lives in `.memo-log/session-prefs.json` and does not change scan or ticket bytes.
 - Opt-in MCP **Streamable HTTP** transport (`memo-log mcp --transport http`) with `POST /mcp`, `Mcp-Session-Id` lifecycle, JSON responses, loopback-by-default binding, `Origin` validation, and a mandatory bearer token for non-loopback hosts. stdio remains the default.
 - `memo-log compact` archives low-significance `done` tickets into `.memo-log/archive/tickets/` with `--keep-recent`, `--min-significance`, and `--dry-run`; nothing is deleted.
 - `memo-log query --structural --file <path>` merges recent structural changes, category matches, dependents, and dependencies, deduplicates by ref, and re-ranks. The JSON payload records `ordering` and per-source counts.
@@ -38,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional Rust analysis core (`rust/`) for concurrent walking, SHA-256 hashing, structural diffs, and ranking, with TypeScript fallback.
 - `docs.criticalPaths`, `docs.requireDocComments`, and `rustCore` configuration keys.
 - `npm run rust:build`, `npm run rust:test`, and `npm run benchmark:rust` scripts.
+
+### Removed
+- VS Code extension sources. The last tree that contains them is git tag `extension-archive-v0`. Review tickets from `memo-log inbox` or the interactive menu; agents use the MCP server.
 
 ### Changed
 - MCP protocol version is now `2025-03-26` (Streamable HTTP); stdio clients that negotiate an older version still receive the server's supported version.

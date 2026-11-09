@@ -654,5 +654,6 @@ export function buildGroupChecklist(
     ref: group.audit[0]?.ref ?? createFileRef(group.scopeKey, 1),
     status: "pending",
     verified: true,
+    groupId: group.id,
   }));
 }

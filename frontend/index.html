@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0c0a" />
+    <title>memo-log — deterministic project memory for agents and humans</title>
+    <meta
+      name="description"
+      content="memo-log turns a work session into a reference-anchored ticket. Agents fetch a ranked slice over local MCP. You review it in the terminal or a loopback page. No model, no telemetry."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to content</a>
+
+    <header class="top">
+      <div class="top-inner">
+        <a class="logo" href="/" aria-label="memo-log home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>memo-log</span>
+        </a>
+        <span class="header-tag" aria-hidden="true">FIELD MANUAL / LOCAL MEMORY</span>
+        <div class="header-right">
+          <span class="local-status"><i aria-hidden="true"></i> local / ready</span>
+          <a class="github-link" href="https://github.com/kztJames01/Memo-log">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <div class="scroll-track" aria-hidden="true"><span></span></div>
+    </header>
+
+    <main id="content">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow hero-enter"><span class="record-dot" aria-hidden="true"></span> Flight recorder for code <span class="eyebrow-code">REC / 001</span></p>
+            <h1 id="hero-title">
+              <span class="title-line"><span>Remember</span></span>
+              <span class="title-line"><span>what changed.</span></span>
+              <span class="title-line title-line-accent"><span>Prove why.</span></span>
+            </h1>
+            <p class="lede hero-enter">
+              Reference-anchored memory for every agent on the tree. memo-log turns work on disk into a deterministic record you can query, review, and verify.
+            </p>
+            <div class="hero-actions hero-enter">
+              <a class="btn primary" href="#install">Install memo-log <span aria-hidden="true">↓</span></a>
+              <a class="trace-link" href="#workflow"><span>Trace a session</span><i aria-hidden="true">→</i></a>
+            </div>
+          </div>
+
+          <div class="hero-instrument hero-enter">
+            <div class="instrument-rail">
+              <span>SAMPLE TRACE / THIS REPO</span>
+              <span class="instrument-channel">DEPENDENCY GRAPH</span>
+            </div>
+            <div class="hero-visual" aria-hidden="true">
+              <canvas id="hero-canvas"></canvas>
+              <div class="core-fallback">
+                <svg viewBox="0 0 480 520" role="presentation">
+                  <g fill="none" stroke="currentColor">
+                    <rect x="90" y="50" width="300" height="420" opacity=".25" />
+                    <rect x="115" y="80" width="250" height="360" opacity=".5" />
+                    <rect x="140" y="110" width="200" height="300" opacity=".8" />
+                    <path d="M60 260h360M240 25v470" opacity=".18" stroke-dasharray="3 8" />
+                    <path d="M170 160l70 45 70-45M170 260l70-55 70 55M170 360l70-100 70 100" opacity=".45" />
+                  </g>
+                  <g fill="currentColor">
+                    <rect x="156" y="145" width="64" height="14" /><rect x="255" y="145" width="48" height="14" opacity=".45" />
+                    <rect x="168" y="205" width="44" height="14" opacity=".5" /><rect x="238" y="205" width="76" height="14" />
+                    <rect x="154" y="265" width="82" height="14" /><rect x="265" y="265" width="42" height="14" opacity=".5" />
+                    <rect x="170" y="325" width="52" height="14" opacity=".5" /><rect x="248" y="325" width="66" height="14" />
+                    <rect x="156" y="385" width="70" height="14" /><rect x="255" y="385" width="52" height="14" opacity=".45" />
+                  </g>
+                </svg>
+              </div>
+              <ol class="core-stages"><li data-stage="scan">SCAN</li><li data-stage="query">QUERY</li><li data-stage="conflict">CONFLICT</li><li data-stage="verify">VERIFY</li></ol>
+              <span class="corner corner-tl"></span><span class="corner corner-tr"></span>
+              <span class="corner corner-bl"></span><span class="corner corner-br"></span>
+            </div>
+            <div class="instrument-rail instrument-footer">
+              <span><i class="record-dot" aria-hidden="true"></i> <span class="core-caption">Hashing every file into a local index.</span></span>
+              <span class="core-state">SCANNING</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-readout hero-enter">
+          <div><span>SOURCE OF TRUTH</span><strong>Files on disk</strong></div>
+          <div><span>NETWORK</span><strong>0 outbound calls</strong></div>
+          <div><span>OUTPUT</span><strong>[file:line] evidence</strong></div>
+          <a class="scroll-cue" href="#reach"><i aria-hidden="true"></i><span>Scroll to reconstruct</span></a>
+        </div>
+      </section>
+
+      <div class="signal-strip" aria-label="Product calibration">
+        <div><span>01</span><strong>ON DISK</strong><small>source of truth</small></div>
+        <div><span>02</span><strong>LOCAL</strong><small>127.0.0.1 only</small></div>
+        <div><span>03</span><strong>DETERMINISTIC</strong><small>same tree, same bytes</small></div>
+        <div><span>04</span><strong>REFERENCED</strong><small>no orphan facts</small></div>
+      </div>
+
+      <section id="reach" class="plate reach-section" aria-labelledby="reach-title">
+        <header class="section-heading" data-reveal="heading">
+          <p class="kicker"><span>01</span> / INPUTS / REACH</p>
+          <h2 id="reach-title">Many agents.<br /><span>One set of facts.</span></h2>
+          <p class="section-lede">
+            memo-log does not choose a model and does not talk to one. It sits next to the agents and editors you already run, recording the changes they leave behind.
+          </p>
+        </header>
+        <div class="ledger">
+          <article class="ledger-row" data-reveal="ledger">
+            <span class="ledger-index">01</span>
+            <div class="ledger-title"><p>AGENTS</p><h3>Parallel work. One structural diff.</h3></div>
+            <p>Sessions are optional labels. The record is the structural diff. Signature clashes surface as conflicting facts, with references.</p>
+            <span class="ledger-tag">SESSION / OPTIONAL</span>
+          </article>
+          <article class="ledger-row" data-reveal="ledger">
+            <span class="ledger-index">02</span>
+            <div class="ledger-title"><p>PLATFORMS</p><h3>Terminal, MCP, review page.</h3></div>
+            <p>Use the keyboard menu, connect Claude Code, Cursor, Copilot, or OpenCode over stdio, or open the loopback page in the IDE browser.</p>
+            <span class="ledger-tag">CORE / SHARED</span>
+          </article>
+          <article class="ledger-row" data-reveal="ledger">
+            <span class="ledger-index">03</span>
+            <div class="ledger-title"><p>PROVIDERS</p><h3>No model of its own.</h3></div>
+            <p>Your tools can use any provider they already support. memo-log never calls them. The facts come from files on disk, not a generated summary.</p>
+            <span class="ledger-tag">API CALLS / ZERO</span>
+          </article>
+        </div>
+      </section>
+
+      <section id="workflow" class="plate workflow-section" aria-labelledby="workflow-title">
+        <header class="section-heading" data-reveal="heading">
+          <p class="kicker"><span>02</span> / RECORD / WORKFLOW</p>
+          <h2 id="workflow-title">The diff becomes<br /><span>the ticket.</span></h2>
+          <p class="section-lede">
+            No chat logs. No invented intent. Four deterministic events turn a session into evidence you can use in the next one.
+          </p>
+        </header>
+        <ol class="timeline">
+          <li data-reveal="step">
+            <div class="step-marker"><span>01</span></div>
+            <div class="step-body"><p class="step-meta">INPUT / FILESYSTEM</p><h3>Work lands on disk.</h3><p>Agents or people edit the tree. memo-log does not watch their conversation. It reads files.</p></div>
+            <code class="step-command">tree → baseline</code>
+          </li>
+          <li data-reveal="step">
+            <div class="step-marker"><span>02</span></div>
+            <div class="step-body"><p class="step-meta">CAPTURE / SESSION END</p><h3>Session end writes a ticket.</h3><p>Rescan, diff the baseline, and build a checklist only from verifiable changes.</p></div>
+            <code class="step-command">memo-log session end</code>
+          </li>
+          <li data-reveal="step">
+            <div class="step-marker"><span>03</span></div>
+            <div class="step-body"><p class="step-meta">RETRIEVE / RANKED SLICE</p><h3>Agents fetch exactly enough.</h3><p>Five local MCP tools. <code>query_context</code> returns a ranked slice, not the repository.</p></div>
+            <code class="step-command">7 entries / referenced</code>
+          </li>
+          <li data-reveal="step">
+            <div class="step-marker"><span>04</span></div>
+            <div class="step-body"><p class="step-meta">VERIFY / HUMAN REVIEW</p><h3>You review the same facts.</h3><p>Keyboard menu or loopback page. Approve, bounce, and check items all call one core.</p></div>
+            <code class="step-command">memo-log review</code>
+          </li>
+        </ol>
+      </section>
+
+      <section id="surfaces" class="plate surfaces-section" aria-labelledby="surfaces-title">
+        <header class="section-heading" data-reveal="heading">
+          <p class="kicker"><span>03</span> / OUTPUT / SURFACES</p>
+          <h2 id="surfaces-title">One store.<br /><span>Four ways in.</span></h2>
+          <p class="section-lede">The terminal, your agent, the loopback review page, and hand-written cards all read from the same local record.</p>
+        </header>
+
+        <div class="console" data-reveal="console">
+          <div class="console-rail"><span>SURFACE SELECTOR / STDIO + LOOPBACK</span><span class="console-live"><i></i> CORE CONNECTED</span></div>
+          <div class="tabs console-tabs" role="tablist" aria-label="Product surfaces">
+            <button type="button" role="tab" aria-selected="true" aria-controls="p-menu" id="tp-menu" data-tabgroup="term"><span>01</span> Terminal</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="p-mcp" id="tp-mcp" data-tabgroup="term" tabindex="-1"><span>02</span> MCP</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="p-review" id="tp-review" data-tabgroup="term" tabindex="-1"><span>03</span> Review page</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="p-cards" id="tp-cards" data-tabgroup="term" tabindex="-1"><span>04</span> Cards</button>
+          </div>
+          <div class="stage">
+            <div class="stage-bar"><span>memo-log / acme</span><span>UTF-8 &nbsp; LOCAL &nbsp; READ ONLY*</span></div>
+            <div class="screen panel" role="tabpanel" id="p-menu" aria-labelledby="tp-menu">
+<pre><span class="dim">~/code/acme</span> <span class="g">$</span> memo-log
+
+  <b>memo-log</b>  <span class="dim">local · reference-anchored · no network</span>
+
+  <span class="sel">▸ Start/continue session</span>
+    Review tickets
+    Query context
+    Compact
+    Export
+    View conflicts
+    Settings
+
+  <span class="dim">↑/k ↓/j move · enter select · ? help · q quit</span>
+  <span class="dim">runs:</span> memo-log session start | status | end</pre>
+            </div>
+            <div class="screen panel" role="tabpanel" id="p-mcp" aria-labelledby="tp-mcp" hidden>
+<pre><span class="dim">~/code/acme</span> <span class="g">$</span> memo-log mcp -C .
+<span class="dim"># focused local tools. groups, claims, and session attribution.</span>
+  list_recent_tickets
+  ticket_summary · ticket_group
+  verify_claims · attribution_status
+  query_context        <span class="dim">ranked slice, optional structural file</span>
+  get_session_summary
+  attribution.checkpoint <span class="dim">off unless --allow-writes</span>
+
+<span class="dim">agent →</span> query_context { "structural": true, "file": "src/billing/plans.ts" }
+<span class="dim">memo-log →</span> 7 entries · every one anchored to a [file:line]</pre>
+            </div>
+            <div class="screen panel" role="tabpanel" id="p-review" aria-labelledby="tp-review" hidden>
+<pre><span class="dim">~/code/acme</span> <span class="g">$</span> memo-log review --allow-writes
+<span class="g">✓</span> review is running · 127.0.0.1 · token in the URL · idle timeout
+
+  Open · In review · Blocked · Done
+  j/k move · enter open · a approve · b bounce · ? help
+
+  The page reads the same tickets as the CLI.
+  It does not leave the machine.</pre>
+            </div>
+            <div class="screen panel" role="tabpanel" id="p-cards" aria-labelledby="tp-cards" hidden>
+<pre><span class="dim">~/code/acme</span> <span class="g">$</span> memo-log card add \
+    --type decision \
+    --content "Plans stay in src/billing" \
+    --ref src/billing/plans.ts:1
+
+  preference · decision · constraint · convention
+  You write the sentence. A reference is required.
+  Replacing a card links the old one.
+  Nothing is merged in silence.</pre>
+            </div>
+          </div>
+          <div class="console-footer"><span>* Writes require <code>--allow-writes</code></span><span>STORAGE / .memo-log</span><span>NET / 0 ↑</span></div>
+        </div>
+      </section>
+
+      <section id="review" class="plate review-section" aria-labelledby="review-title">
+        <header class="section-heading review-heading" data-reveal="heading">
+          <p class="kicker"><span>04</span> / EVIDENCE / REVIEW</p>
+          <h2 id="review-title">Review the evidence.<br /><span>Not the transcript.</span></h2>
+          <p class="section-lede">
+            <code>memo-log review</code> binds to 127.0.0.1, puts a token in the URL, and shuts down when idle. Inbox, board, and list are views of the same tickets.
+          </p>
+        </header>
+
+        <div class="evidence" data-reveal="evidence">
+          <aside class="evidence-note">
+            <span class="evidence-stamp">HUMAN CHECKPOINT / 04</span>
+            <p>“Done” is not a feeling. It is a checklist with references attached.</p>
+            <div><span>REVIEW BIND</span><strong>127.0.0.1</strong></div>
+            <div><span>IDLE TIMEOUT</span><strong>Enabled</strong></div>
+          </aside>
+
+          <div class="review-frame" aria-hidden="true">
+            <div class="review-bar">
+              <span class="crumb">ACME / INBOX</span>
+              <span class="review-views"><b>Inbox</b><span>Board</span><span>List</span><span>Cards</span></span>
+              <span class="review-count">03 NEEDS REVIEW</span>
+            </div>
+            <div class="evidence-grid">
+              <div class="ticket-queue">
+                <div class="queue-item active"><span>T-cb578e61f7cd</span><strong>Upgrade plan from the billing page</strong><small><i></i> IN REVIEW · 3/4</small></div>
+                <div class="queue-item"><span>T-19aa04c0e2b1</span><strong>Session token rotation</strong><small>OPEN · 1/4</small></div>
+                <div class="queue-item"><span>T-88f01c2ab910</span><strong>Single sign-on callback</strong><small>BLOCKED · REASON REQUIRED</small></div>
+              </div>
+              <article class="ticket-detail">
+                <header><span class="ticket-id">T-cb578e61f7cd / BILLING</span><span class="ticket-status"><i></i> IN REVIEW</span></header>
+                <h3>Upgrade plan from the billing page</h3>
+                <p class="ticket-ref">src/billing/plans.ts:1</p>
+                <div class="done-label"><span>GROUPS VERIFIED / 3 OF 4</span><strong>75%</strong></div>
+                <div class="evidence-progress"><span></span></div>
+                <ul class="checklist">
+                  <li class="checked"><i>✓</i><span>Billing behavior · 2 files · P2</span><code>plans.ts:42</code></li>
+                  <li class="checked"><i>✓</i><span>Payment failure handling · 1 file · P1</span><code>test:billing</code></li>
+                  <li class="checked"><i>✓</i><span>Receipt delivery · 2 files · P2</span><code>log:8fd2a1</code></li>
+                  <li><i></i><span>Invoice proration · 1 file · P2</span><code>ADD REF</code></li>
+                </ul>
+                <div class="ticket-actions"><span>Approve</span><span>Bounce back</span><small>A / B</small></div>
+              </article>
+            </div>
+            <p class="keys"><kbd>j</kbd><kbd>k</kbd> move <kbd>enter</kbd> open <kbd>a</kbd> approve <kbd>b</kbd> bounce <kbd>?</kbd> help</p>
+          </div>
+        </div>
+
+        <ul class="review-rules">
+          <li data-reveal="proof"><span>01</span><p><b>Evidence to finish.</b> Attach <code>[file:line]</code>, a sha, <code>test:&lt;name&gt;</code>, or <code>log:&lt;hash&gt;</code>.</p></li>
+          <li data-reveal="proof"><span>02</span><p><b>Writes are opt-in.</b> MCP and the page stay read-only until <code>--allow-writes</code>.</p></li>
+          <li data-reveal="proof"><span>03</span><p><b>Cards stay yours.</b> Your sentence, your refs, and an explicit link to whatever it replaces.</p></li>
+        </ul>
+      </section>
+
+      <section id="principles" class="plate principles-section" aria-labelledby="principles-title">
+        <header class="section-heading" data-reveal="heading">
+          <p class="kicker"><span>05</span> / GUARANTEES / INVARIANTS</p>
+          <h2 id="principles-title">Nothing leaves<br /><span>the machine.</span></h2>
+          <p class="section-lede">The constraints are the product. They make the record safe to store, cheap to query, and possible to trust.</p>
+        </header>
+        <ol class="proof-list">
+          <li data-reveal="proof"><span class="proof-index">01</span><h3>Zero outbound network.</h3><p>No telemetry, model API, or update check. Review and optional MCP HTTP are inbound on loopback.</p><span class="proof-mark">0 ↑</span></li>
+          <li data-reveal="proof"><span class="proof-index">02</span><h3>Reference only.</h3><p>If a fact has no <code>[file:line]</code>, it is not in the output. No reference, no memory.</p><span class="proof-mark">[ : ]</span></li>
+          <li data-reveal="proof"><span class="proof-index">03</span><h3>Deterministic.</h3><p>Same tree, same ticket bytes. UI preferences live separately and never change a scan.</p><span class="proof-mark">A = A</span></li>
+          <li data-reveal="proof"><span class="proof-index">04</span><h3>Hash-verified.</h3><p>State is written atomically. Exported cards carry a hash you can independently check.</p><span class="proof-mark"># OK</span></li>
+        </ol>
+      </section>
+
+      <section id="install" class="plate install-section" aria-labelledby="install-title">
+        <header class="section-heading" data-reveal="heading">
+          <p class="kicker"><span>06</span> / INITIALIZE / INSTALL</p>
+          <h2 id="install-title">Let the next session<br /><span>remember this one.</span></h2>
+          <p class="section-lede">Start in the terminal you already use. No account, no API key, no background service.</p>
+        </header>
+
+        <div class="installer" data-reveal="console">
+          <div class="install-primary">
+            <div class="install-label"><span>INSTALL COMMAND</span><span>NODE.JS 20+</span></div>
+            <div class="tabs install-tabs" role="tablist" aria-label="Install method">
+              <button type="button" role="tab" aria-selected="true" aria-controls="i-curl" id="t-curl" data-tabgroup="install">curl</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="i-npm" id="t-npm" data-tabgroup="install" tabindex="-1">npm</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="i-pnpm" id="t-pnpm" data-tabgroup="install" tabindex="-1">pnpm</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="i-bun" id="t-bun" data-tabgroup="install" tabindex="-1">bun</button>
+            </div>
+            <div class="cmd" role="tabpanel" id="i-curl" aria-labelledby="t-curl">
+              <code id="c-curl"><span class="dim">$</span> curl -fsSL https://memo-log.netlify.app/install | bash</code>
+              <button type="button" class="copy" data-copy="c-curl" aria-label="Copy curl install command">Copy</button>
+            </div>
+            <div class="cmd" role="tabpanel" id="i-npm" aria-labelledby="t-npm" hidden>
+              <code id="c-npm"><span class="dim">$</span> npm install -g memo-log</code>
+              <button type="button" class="copy" data-copy="c-npm" aria-label="Copy npm install command">Copy</button>
+            </div>
+            <div class="cmd" role="tabpanel" id="i-pnpm" aria-labelledby="t-pnpm" hidden>
+              <code id="c-pnpm"><span class="dim">$</span> pnpm add -g memo-log</code>
+              <button type="button" class="copy" data-copy="c-pnpm" aria-label="Copy pnpm install command">Copy</button>
+            </div>
+            <div class="cmd" role="tabpanel" id="i-bun" aria-labelledby="t-bun" hidden>
+              <code id="c-bun"><span class="dim">$</span> bun add -g memo-log</code>
+              <button type="button" class="copy" data-copy="c-bun" aria-label="Copy bun install command">Copy</button>
+            </div>
+            <p class="note">Or run it once with <code>npx memo-log</code>. Requires Node.js 20 or newer.</p>
+          </div>
+
+          <div class="mcp-config">
+            <div class="install-label"><span>MCP CONFIGURATION</span><span>STDIO / LOCAL</span></div>
+            <h3>Wire it into your agent.</h3>
+            <div class="cmd block">
+<pre><code id="c-mcp">{
+  "mcpServers": {
+    "memo-log": {
+      "command": "npx",
+      "args": [
+        "memo-log",
+        "mcp",
+        "-C",
+        "/absolute/path/to/project"
+      ]
+    }
+  }
+}</code></pre>
+              <button type="button" class="copy" data-copy="c-mcp" aria-label="Copy MCP config">Copy</button>
+            </div>
+          </div>
+          <p class="status" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="footer-inner">
+        <a class="logo" href="/" aria-label="memo-log home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>memo-log</span></a>
+        <p>A local flight recorder for coding agents.<br /><span>Deterministic memory. Human judgment.</span></p>
+        <nav aria-label="Project links"><a href="https://github.com/kztJames01/Memo-log">GitHub ↗</a><a href="https://www.npmjs.com/package/memo-log">npm ↗</a><a href="https://github.com/kztJames01/Memo-log/blob/main/LICENSE">MIT ↗</a></nav>
+      </div>
+      <div class="footer-rail"><span>MEMO-LOG / FIELD MANUAL</span><span>LOCAL BY DESIGN</span><span>END OF RECORD</span></div>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

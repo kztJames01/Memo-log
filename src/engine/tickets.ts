@@ -87,7 +87,11 @@ export function createTicketId(
 ): string {
   const changes = diffResult.changes
     .filter((change) => change.changeType !== "UNTOUCHED")
-    .map((change) => `${change.path}:${change.changeType}`)
+    .map((change) => {
+      const currentHash = change.currentState?.hash ?? "";
+      const previousHash = change.previousState?.hash ?? "";
+      return `${change.path}:${change.changeType}:${previousHash}:${currentHash}`;
+    })
     .sort((a, b) => a.localeCompare(b));
   const breaking = breakingChanges
     .map(stableChangeKey)
@@ -96,7 +100,7 @@ export function createTicketId(
   // previous hash. A present SHA makes the id unique to that baseline.
   const base = baseCommit !== undefined && baseCommit.length > 0 ? `${baseCommit}\n` : "";
   const hash = createHash("sha256")
-    .update(`${session.id}\n${base}${changes.join("\n")}\n${breaking.join("\n")}`)
+    .update(`${base}${changes.join("\n")}\n${breaking.join("\n")}`)
     .digest("hex")
     .slice(0, 12);
   return `T-${hash}`;
@@ -614,9 +618,10 @@ export function renderTicketMarkdown(ticket: Ticket): string {
     `- **Ticket:** \`${ticket.id}\``,
     `- **State:** ${ticket.state}`,
     ...(ticket.blockedReason !== undefined ? [`- **Blocked reason:** ${ticket.blockedReason}`] : []),
+    ...(ticket.staleReason !== undefined ? [`- **Stale reason:** ${ticket.staleReason}`] : []),
     `- **Session:** \`${ticket.sessionId ?? "none"}\``,
     `- **Created:** ${ticket.createdAt}`,
-    `- **Impact score:** ${ticket.impactScore.toFixed(4)}`,
+    `- **Priority:** ${ticket.groups.map((group) => group.risk).sort()[0] ?? "P3"}`,
     "",
     "## Summary",
     "",
@@ -628,17 +633,8 @@ export function renderTicketMarkdown(ticket: Ticket): string {
 
   for (const change of ticket.changes) {
     lines.push(
-      `- ${change.changeType} \`${change.path}\` (${change.category}, score ${change.impactScore.toFixed(4)})`,
+      `- ${change.changeType} \`${change.path}\` (${change.category})`,
     );
-    if (change.exportsAdded.length > 0) {
-      lines.push(`  - added exports: ${change.exportsAdded.map((name) => `\`${name}\``).join(", ")}`);
-    }
-    if (change.exportsRemoved.length > 0) {
-      lines.push(`  - removed exports: ${change.exportsRemoved.map((name) => `\`${name}\``).join(", ")}`);
-    }
-    if (change.signaturesChanged.length > 0) {
-      lines.push(`  - signatures changed: ${change.signaturesChanged.map((name) => `\`${name}\``).join(", ")}`);
-    }
   }
 
   lines.push("", "## Checklist", "");
@@ -682,6 +678,30 @@ export interface WriteTicketResult {
 export function writeTicket(rootDir: string, ticket: Ticket): WriteTicketResult {
   assertTicketId(ticket.id);
   const directory = join(rootDir, TICKETS_DIR);
+  const changedPaths = new Set(ticket.changes.map((change) => change.path));
+  if (changedPaths.size > 0) {
+    for (const previous of loadTickets(rootDir)) {
+      if (
+        previous.id === ticket.id ||
+        (previous.state !== "open" && previous.state !== "needs_review") ||
+        !previous.changes.some((change) => changedPaths.has(change.path))
+      ) continue;
+      const reason = `Superseded by ${ticket.id}: a newer scan covers overlapping files.`;
+      const stale = TicketSchema.parse({
+        ...previous,
+        state: "superseded",
+        supersededBy: ticket.id,
+        staleReason: reason,
+        updatedAt: ticket.updatedAt,
+        stateHistory: [
+          ...previous.stateHistory,
+          { state: "superseded", at: ticket.updatedAt, actor: "memo-log" },
+        ],
+      });
+      writeFileAtomicSync(join(directory, `${stale.id}.json`), `${JSON.stringify(stale, null, 2)}\n`);
+      writeFileAtomicSync(join(directory, `${stale.id}.md`), renderTicketMarkdown(stale));
+    }
+  }
   const jsonPath = join(directory, `${ticket.id}.json`);
   const markdownPath = join(directory, `${ticket.id}.md`);
   writeFileAtomicSync(jsonPath, `${JSON.stringify(ticket, null, 2)}\n`);

@@ -92,7 +92,7 @@ export function transitionTicket(options: TicketTransitionOptions): TicketTransi
   const nextState = NEXT_STATE[options.action];
   // Drop the previous reason first: leaving `blocked` must clear it, and
   // `exactOptionalPropertyTypes` forbids assigning `undefined` explicitly.
-  const { blockedReason: _previousReason, ...rest } = ticket;
+  const { blockedReason: _previousReason, supersededBy: _supersededBy, staleReason: _staleReason, ...rest } = ticket;
   const updated = TicketSchema.parse({
     ...rest,
     state: nextState,
@@ -115,6 +115,8 @@ export interface MarkChecklistItemOptions {
   ticketId: string;
   /** Checklist item id (`C-...`) or a 1-based index. */
   item: string;
+  groupId?: string | undefined;
+  bulk?: "all" | "p2_or_lower" | undefined;
   status?: "pending" | "done" | undefined;
   /** Required when status is "done": [file:line], sha, test:<name>, or log:<hash>. */
   evidence?: string | undefined;
@@ -134,9 +136,17 @@ export function markChecklistItem(options: MarkChecklistItemOptions): MarkCheckl
   }
 
   const targetStatus = options.status ?? "done";
-  const index = resolveChecklistIndex(ticket, options.item);
+  const indexes = options.bulk !== undefined
+    ? ticket.checklist.flatMap((entry, index) => {
+      const group = ticket.groups.find((candidate) => candidate.id === entry.groupId);
+      return options.bulk === "all" || (group !== undefined && group.risk >= "P2") ? [index] : [];
+    })
+    : [options.groupId === undefined
+      ? resolveChecklistIndex(ticket, options.item)
+      : ticket.checklist.findIndex((entry) => entry.groupId === options.groupId)];
+  const index = indexes[0] ?? -1;
   const existing = ticket.checklist[index];
-  if (!existing) {
+  if (!existing || indexes.length === 0) {
     throw new CliError(
       `Checklist item not found in ${ticket.id}: ${options.item}`,
       ExitCode.ConfigError,
@@ -156,13 +166,18 @@ export function markChecklistItem(options: MarkChecklistItemOptions): MarkCheckl
     }
   }
 
-  if (existing.status === targetStatus && (targetStatus === "pending" || existing.evidence === evidence)) {
+  const changed = indexes.some((itemIndex) => {
+    const item = ticket.checklist[itemIndex];
+    return item?.status !== targetStatus || (targetStatus === "done" && item.evidence !== evidence);
+  });
+  if (!changed) {
     return { ticket, item: existing, changed: false };
   }
 
   const now = options.now ?? new Date().toISOString();
+  const selected = new Set(indexes);
   const checklist = ticket.checklist.map((item, itemIndex) => {
-    if (itemIndex !== index) return item;
+    if (!selected.has(itemIndex)) return item;
     const { evidence: _old, ...rest } = item;
     return targetStatus === "done" && evidence !== undefined
       ? { ...rest, status: targetStatus, evidence }
@@ -176,14 +191,14 @@ export function markChecklistItem(options: MarkChecklistItemOptions): MarkCheckl
   writeTicket(options.rootDir, updated);
   appendActivity(
     options.rootDir,
-    `${now}\thuman\tchecklist:${targetStatus}\t${ticket.id}\t${existing.id}`,
+    `${now}\thuman\tchecklist:${targetStatus}\t${ticket.id}\t${options.groupId ?? options.bulk ?? existing.id}`,
   );
   signalReview(options.rootDir, ticket.id, now);
 
   return {
     ticket: updated,
     item: checklist[index] as ChecklistItem,
-    changed: true,
+    changed,
   };
 }
 

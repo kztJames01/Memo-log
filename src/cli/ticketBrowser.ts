@@ -246,6 +246,7 @@ const FILTER_LABEL: Record<BrowserFilter, string> = {
   needs_review: "needs review",
   done: "done",
   blocked: "blocked",
+  superseded: "superseded",
   all: "all",
 };
 
@@ -254,6 +255,7 @@ const BOARD_COLUMNS: ReadonlyArray<{ state: TicketState; label: string }> = [
   { state: "needs_review", label: "In review" },
   { state: "blocked", label: "Blocked" },
   { state: "done", label: "Done" },
+  { state: "superseded", label: "Superseded" },
 ];
 
 export function renderBoardColumns(

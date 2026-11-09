@@ -58,7 +58,7 @@ export function buildGithubIssue(ticket: Ticket): GithubIssueDraft {
     `- **Ticket:** \`${ticket.id}\``,
     `- **State:** ${ticket.state}`,
     ...(ticket.blockedReason !== undefined ? [`- **Blocked reason:** ${ticket.blockedReason}`] : []),
-    `- **Impact score:** ${ticket.impactScore.toFixed(4)}`,
+    `- **Priority:** ${ticket.groups.map((group) => group.risk).sort()[0] ?? "P3"}`,
     `- **Session:** \`${ticket.sessionId ?? "none"}\``,
     `- **Created:** ${ticket.createdAt}`,
     "",
@@ -71,16 +71,7 @@ export function buildGithubIssue(ticket: Ticket): GithubIssueDraft {
   ];
 
   for (const change of ticket.changes) {
-    lines.push(`- ${change.changeType} \`${change.path}\` (${change.category}, score ${change.impactScore.toFixed(4)})`);
-    if (change.exportsAdded.length > 0) {
-      lines.push(`  - added exports: ${change.exportsAdded.map((name) => `\`${name}\``).join(", ")}`);
-    }
-    if (change.exportsRemoved.length > 0) {
-      lines.push(`  - removed exports: ${change.exportsRemoved.map((name) => `\`${name}\``).join(", ")}`);
-    }
-    if (change.signaturesChanged.length > 0) {
-      lines.push(`  - signatures changed: ${change.signaturesChanged.map((name) => `\`${name}\``).join(", ")}`);
-    }
+    lines.push(`- ${change.changeType} \`${change.path}\` (${change.category})`);
   }
 
   lines.push("", "## Checklist", "");
