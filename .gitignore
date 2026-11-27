@@ -9,3 +9,4 @@ coverage/
 MEMO_LOG.md
 MEMO_LOG.json
 .ai-memory/
+test/fixtures/multi-lang/AI_MEMORY.md
