@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { resolveSafeWritePath } from "../security/pathGuards.js";
 import {
   AIMEMORY_CONFIG_FILE,
   AiMemoryConfigSchema,
@@ -34,6 +35,11 @@ export async function createDefaultConfig(
 
   const content = `${JSON.stringify(nextConfig, null, 2)}\n`;
   await fs.mkdir(absoluteTarget, { recursive: true });
-  await fs.writeFile(configPath, content, "utf8");
+  const realTarget = await fs.realpath(absoluteTarget);
+  const safeConfigPath = await resolveSafeWritePath(
+    realTarget,
+    path.join(realTarget, AIMEMORY_CONFIG_FILE),
+  );
+  await fs.writeFile(safeConfigPath, content, "utf8");
   return { path: configPath, written: true };
 }

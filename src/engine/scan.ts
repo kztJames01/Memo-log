@@ -12,7 +12,7 @@ import {
   type ProjectCache,
 } from "./cache.js";
 import { resolveExtractForFile } from "./cachedParse.js";
-import { walkDirectory, normalizeRelativePath } from "../security/index.js";
+import { walkDirectory, normalizeRelativePath, resolveSafeWritePath } from "../security/index.js";
 import { safeReadFile, WarningLimiter, buildManifestSizeMap } from "../security/safeRead.js";
 import type { ScanManifest } from "../security/types.js";
 import type { LoadedAiMemoryConfig } from "./config.js";
@@ -97,6 +97,13 @@ export async function runScanCommand(
 
   validateOutputPathOverride(format, input.out);
 
+  // Scan persists cache, state and history in this directory. Check it before
+  // any of those synchronous writers run, not only when writing final outputs.
+  await resolveSafeWritePath(rootDir, ".memo-log/cache.json");
+  // Resolve explicit output paths before scanning so an escaping --out fails
+  // fast instead of writing outside the project root after analysis.
+  const explicitOut = await resolveOutputOverride(rootDir, input.out);
+
   const previousState = loadState(rootDir);
 
   const runtimeExcludes = buildRuntimeExcludes(config, input.out);
@@ -160,7 +167,6 @@ export async function runScanCommand(
   const dependencyCommitGroups = CommitGrouper.groupChangesByDependency(changedGitLike, scanDetails.extracts);
   const markdownWithCommitSuggestions = appendCommitSuggestions(markdownWithNotes, dependencyCommitGroups, rootDir);
 
-  const explicitOut = resolveOutputOverride(rootDir, input.out);
   const writeMarkdown = format === "md" || format === "both";
   const writeJson = format === "json" || format === "both";
   const defaultMarkdownPath = path.resolve(rootDir, config.output.markdown);
@@ -171,12 +177,12 @@ export async function runScanCommand(
 
   if (writeJson) {
     jsonPath = explicitOut?.json ?? defaultJsonPath;
-    await writeFileAtomic(jsonPath, `${JSON.stringify(validatedSnapshot, null, 2)}\n`);
+    await writeFileAtomic(rootDir, jsonPath, `${JSON.stringify(validatedSnapshot, null, 2)}\n`);
   }
 
   if (writeMarkdown) {
     markdownPath = explicitOut?.markdown ?? defaultMarkdownPath;
-    await writeFileAtomic(markdownPath, `${markdownWithCommitSuggestions}\n`);
+    await writeFileAtomic(rootDir, markdownPath, `${markdownWithCommitSuggestions}\n`);
   }
   // persist fresh state after outputs are written successfully.
   const currentState = buildCurrentState(scanDetails.extracts);
@@ -350,15 +356,15 @@ function buildRuntimeExcludes(
   return runtimeExcludes;
 }
 
-function resolveOutputOverride(
+async function resolveOutputOverride(
   rootDir: string,
   outputPath: string | undefined,
-): { json?: string; markdown?: string } | undefined {
+): Promise<{ json?: string; markdown?: string } | undefined> {
   if (outputPath === undefined) {
     return undefined;
   }
 
-  const resolvedPath = path.resolve(rootDir, outputPath);
+  const resolvedPath = await resolveSafeWritePath(rootDir, outputPath);
   return {
     json: resolvedPath,
     markdown: resolvedPath,
@@ -372,11 +378,16 @@ function normalizeMode(mode: ScanMode): ScanMode {
   return "tech";
 }
 
-async function writeFileAtomic(filePath: string, content: string): Promise<void> {
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  const tempFilePath = path.join(path.dirname(filePath), `.memo-log-${randomUUID()}.tmp`);
-  await fs.writeFile(tempFilePath, content, "utf8");
-  await fs.rename(tempFilePath, filePath);
+async function writeFileAtomic(
+  rootDir: string,
+  filePath: string,
+  content: string,
+): Promise<void> {
+  const safePath = await resolveSafeWritePath(rootDir, filePath);
+  await fs.mkdir(path.dirname(safePath), { recursive: true });
+  const tempFilePath = path.join(path.dirname(safePath), `.memo-log-${randomUUID()}.tmp`);
+  await fs.writeFile(tempFilePath, content, { encoding: "utf8", flag: "wx" });
+  await fs.rename(tempFilePath, safePath);
 }
 
 async function collectAgentNotes(

@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { CACHE_DIR } from "../engine/cache.js";
 import { loadHistory, loadState } from "../engine/diff.js";
+import { resolveSafeWritePath } from "../security/index.js";
 
 const AUDIT_SCHEMA_VERSION = 1;
 
@@ -37,6 +38,12 @@ export interface AuditOptions {
 export async function runAuditCommand(options: AuditOptions): Promise<void> {
   const absoluteTarget = path.resolve(options.targetDir);
 
+  // Resolve --out before reading state so an escaping path fails fast.
+  const safeOut =
+    options.out !== undefined
+      ? await resolveSafeWritePath(absoluteTarget, options.out)
+      : undefined;
+
   // Read state files from .memo-log/
   const stateDir = path.join(absoluteTarget, CACHE_DIR);
   const events = await collectAuditEvents(stateDir, absoluteTarget);
@@ -49,17 +56,17 @@ export async function runAuditCommand(options: AuditOptions): Promise<void> {
 
   if (options.format === "json") {
     const output = JSON.stringify(validated, null, 2);
-    if (options.out) {
-      await atomicWriteFile(options.out, output);
-      console.log(`Audit written to: ${options.out}`);
+    if (safeOut) {
+      await atomicWriteFile(safeOut, output);
+      console.log(`Audit written to: ${safeOut}`);
     } else {
       process.stdout.write(output + "\n");
     }
   } else {
     const text = renderAuditText(validated);
-    if (options.out) {
-      await atomicWriteFile(options.out, text);
-      console.log(`Audit written to: ${options.out}`);
+    if (safeOut) {
+      await atomicWriteFile(safeOut, text);
+      console.log(`Audit written to: ${safeOut}`);
     } else {
       process.stdout.write(text + "\n");
     }
