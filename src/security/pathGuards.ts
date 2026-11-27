@@ -93,6 +93,107 @@ export async function resolveAndAssertPath(rootRealPath: string, candidatePath: 
   return resolvedPath;
 }
 
+/**
+ * Resolves a path that memo-log is about to write.
+ *
+ * Writes must not escape the project root, and must not be redirected by a
+ * symlink. Lexical containment alone is insufficient: a symlinked `.memo-log`
+ * or a symlinked output file would silently redirect the write outside the
+ * root. This fails closed instead.
+ *
+ * The returned path is absolute and lexically contained. Callers still need
+ * normal filesystem permissions; this guard prevents static symlink redirection
+ * and traversal, not a concurrent rename race.
+ */
+export async function resolveSafeWritePath(
+  rootRealPath: string,
+  candidatePath: string,
+): Promise<string> {
+  if (candidatePath.includes("\u0000")) {
+    throw new SecurityPathError("Path contains invalid null byte", candidatePath);
+  }
+  if (containsParentTraversal(candidatePath)) {
+    throw new SecurityPathError("Path contains parent traversal segment", candidatePath);
+  }
+
+  const absolutePath = path.isAbsolute(candidatePath)
+    ? path.resolve(candidatePath)
+    : path.resolve(rootRealPath, candidatePath);
+
+  assertPathWithinRoot(rootRealPath, absolutePath);
+
+  // Compare resolved ancestors against the real root, so a caller that passes a
+  // symlinked ancestor (for example /var on macOS) is not falsely rejected.
+  // A missing/unreadable root is never treated as a valid lexical boundary.
+  let resolvedRoot: string;
+  try {
+    resolvedRoot = await realpath(rootRealPath);
+  } catch {
+    throw new SecurityPathError("Root path is not readable for writes", rootRealPath);
+  }
+
+  try {
+    const targetStats = await lstat(absolutePath);
+    if (targetStats.isSymbolicLink()) {
+      throw new SecurityPathError(
+        "WRITE_SYMLINK_TARGET: refusing to write through a symbolic link",
+        absolutePath,
+      );
+    }
+  } catch (error) {
+    if (error instanceof SecurityPathError) {
+      throw error;
+    }
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      throw new SecurityPathError(
+        `WRITE_TARGET_ERROR: cannot inspect write target (${code ?? "unknown"})`,
+        absolutePath,
+      );
+    }
+  }
+
+  let ancestor = path.dirname(absolutePath);
+  for (;;) {
+    let ancestorStats;
+    try {
+      ancestorStats = await lstat(ancestor);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        throw new SecurityPathError(
+          `WRITE_ANCESTOR_ERROR: cannot inspect write ancestor (${code ?? "unknown"})`,
+          ancestor,
+        );
+      }
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) {
+        break;
+      }
+      ancestor = parent;
+      continue;
+    }
+
+    if (ancestorStats.isSymbolicLink()) {
+      throw new SecurityPathError(
+        "WRITE_SYMLINK_ESCAPE: write path traverses a symbolic link",
+        ancestor,
+      );
+    }
+
+    const realAncestor = await realpath(ancestor);
+    if (!isPathWithinRoot(resolvedRoot, realAncestor)) {
+      throw new SecurityPathError(
+        "WRITE_SYMLINK_ESCAPE: write path resolves outside the project root",
+        ancestor,
+      );
+    }
+    break;
+  }
+
+  return absolutePath;
+}
+
 export function toContainedRelativePath(
   rootRealPath: string,
   candidatePath: string

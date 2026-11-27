@@ -9,6 +9,7 @@ export {
   isPathWithinRoot,
   normalizeRelativePath,
   resolveAndAssertPath,
+  resolveSafeWritePath,
   resolveSecureRoot,
   SecurityPathError,
   toContainedRelativePath
