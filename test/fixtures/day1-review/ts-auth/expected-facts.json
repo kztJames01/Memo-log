@@ -1,0 +1,95 @@
+{
+  "fixture": "ts-auth",
+  "language": "ts",
+  "description": "Hand-authored before/after expectations for TypeScript login token refresh review",
+  "files": {
+    "added": ["src/broken/syntaxError.ts"],
+    "modified": [
+      "src/auth/session.ts",
+      "src/auth/validator.ts",
+      "src/routes/login.ts",
+      "src/auth/session.spec.ts"
+    ],
+    "removed": ["src/legacy/deprecated.ts"]
+  },
+  "expectedFindings": [
+    {
+      "kind": "signature_changed",
+      "file": "src/auth/session.ts",
+      "symbol": "refreshSession",
+      "beforeRange": { "startLine": 12, "endLine": 20 },
+      "afterRange": { "startLine": 13, "endLine": 21 },
+      "addedParameters": ["rotationToken"],
+      "removedParameters": [],
+      "removedSyntacticCalls": ["validateToken"],
+      "addedSyntacticCalls": [],
+      "directImporters": ["src/routes/login.ts", "src/auth/session.spec.ts"],
+      "unknowns": [
+        "Syntactic call validateToken was removed from refreshSession; static analysis cannot prove whether token validation still occurs upstream or runtime behavior is unsafe."
+      ]
+    },
+    {
+      "kind": "body_changed",
+      "file": "src/auth/session.ts",
+      "symbol": "buildSessionPayload",
+      "beforeRange": { "startLine": 22, "endLine": 28 },
+      "afterRange": { "startLine": 23, "endLine": 30 },
+      "note": "Implementation changed; semantic effect unknown."
+    },
+    {
+      "kind": "symbol_added",
+      "file": "src/auth/session.ts",
+      "symbol": "revokeSession",
+      "afterRange": { "startLine": 32, "endLine": 34 }
+    },
+    {
+      "kind": "no_behavioral_claim",
+      "file": "src/auth/session.ts",
+      "symbol": "formatSessionAudit",
+      "note": "Comment/whitespace-only edit; no behavioral change claimed."
+    },
+    {
+      "kind": "no_behavioral_claim",
+      "file": "src/auth/validator.ts",
+      "symbol": "validateToken",
+      "note": "Comment-only edit; no behavioral change claimed."
+    },
+    {
+      "kind": "file_removed",
+      "file": "src/legacy/deprecated.ts",
+      "removedSymbols": ["legacyTokenCheck"]
+    },
+    {
+      "kind": "parse_error",
+      "file": "src/broken/syntaxError.ts",
+      "note": "File failed AST parse and must be surfaced in coverage.unparsedFiles."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "ts-task-1",
+      "mode": "review",
+      "task": "Review changes to login token refresh and session validation",
+      "mustIncludeFiles": ["src/auth/session.ts", "src/routes/login.ts", "src/auth/session.spec.ts"],
+      "mustIncludeSymbols": ["refreshSession", "handleTokenRefreshRoute"],
+      "mustSurfaceParseError": "src/broken/syntaxError.ts",
+      "expectNoMatch": false
+    },
+    {
+      "id": "ts-task-2",
+      "mode": "prepare",
+      "task": "Inspect session revocation and login route handlers",
+      "mustIncludeFiles": ["src/auth/session.ts", "src/routes/login.ts"],
+      "mustIncludeSymbols": ["revokeSession", "handleTokenRefreshRoute"],
+      "expectNoMatch": false
+    },
+    {
+      "id": "ts-task-nonmatching",
+      "mode": "review",
+      "task": "Fix stripe webhook invoice PDF rendering",
+      "mustIncludeFiles": [],
+      "mustIncludeSymbols": [],
+      "expectNoMatch": true
+    }
+  ]
+}

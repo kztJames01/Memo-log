@@ -1,0 +1,98 @@
+{
+  "fixture": "py-auth",
+  "language": "py",
+  "description": "Hand-authored before/after expectations for Python login token refresh review",
+  "files": {
+    "added": ["broken/syntax_error.py"],
+    "modified": [
+      "auth/session.py",
+      "auth/validator.py",
+      "routes/login.py",
+      "tests/test_session.py"
+    ],
+    "removed": ["legacy/old_helper.py"]
+  },
+  "expectedFindings": [
+    {
+      "kind": "signature_changed",
+      "file": "auth/session.py",
+      "symbol": "refresh_session",
+      "beforeRange": { "startLine": 9, "endLine": 15 },
+      "afterRange": { "startLine": 9, "endLine": 21 },
+      "addedParameters": ["rotation_token"],
+      "removedParameters": [],
+      "removedSyntacticCalls": ["validate_token"],
+      "addedSyntacticCalls": ["_combine_tokens"],
+      "directImporters": ["routes/login.py", "tests/test_session.py"],
+      "unknowns": [
+        "Syntactic call validate_token was removed from refresh_session; static analysis cannot determine whether validation moved elsewhere."
+      ]
+    },
+    {
+      "kind": "signature_changed",
+      "file": "auth/session.py",
+      "symbol": "SessionStore.rotate",
+      "beforeRange": { "startLine": 27, "endLine": 28 },
+      "afterRange": { "startLine": 38, "endLine": 39 },
+      "addedParameters": ["rotation_token"],
+      "removedParameters": []
+    },
+    {
+      "kind": "body_changed",
+      "file": "auth/session.py",
+      "symbol": "build_session_payload",
+      "beforeRange": { "startLine": 18, "endLine": 23 },
+      "afterRange": { "startLine": 24, "endLine": 30 },
+      "note": "Implementation changed; semantic effect unknown."
+    },
+    {
+      "kind": "symbol_added",
+      "file": "auth/session.py",
+      "symbol": "revoke_session",
+      "afterRange": { "startLine": 33, "endLine": 34 }
+    },
+    {
+      "kind": "no_behavioral_claim",
+      "file": "auth/session.py",
+      "symbol": "format_session_audit",
+      "note": "Comment-only edit; no behavioral change claimed."
+    },
+    {
+      "kind": "file_removed",
+      "file": "legacy/old_helper.py",
+      "removedSymbols": ["legacy_token_check"]
+    },
+    {
+      "kind": "parse_error",
+      "file": "broken/syntax_error.py",
+      "note": "File contains a syntax error and must be surfaced in coverage.unparsedFiles."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "py-task-1",
+      "mode": "review",
+      "task": "Review changes to login token refresh and session rotation",
+      "mustIncludeFiles": ["auth/session.py", "routes/login.py", "tests/test_session.py"],
+      "mustIncludeSymbols": ["refresh_session", "SessionStore.rotate", "handle_token_refresh_route"],
+      "mustSurfaceParseError": "broken/syntax_error.py",
+      "expectNoMatch": false
+    },
+    {
+      "id": "py-task-2",
+      "mode": "prepare",
+      "task": "Find session revocation and login route handler",
+      "mustIncludeFiles": ["auth/session.py", "routes/login.py"],
+      "mustIncludeSymbols": ["revoke_session", "handle_token_refresh_route"],
+      "expectNoMatch": false
+    },
+    {
+      "id": "py-task-nonmatching",
+      "mode": "review",
+      "task": "Optimize Kubernetes helm chart autoscaling rules",
+      "mustIncludeFiles": [],
+      "mustIncludeSymbols": [],
+      "expectNoMatch": true
+    }
+  ]
+}
