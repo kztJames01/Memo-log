@@ -67,7 +67,7 @@ export interface VerifiedBaseline {
   verified: boolean;
 }
 
-const GENERATED_ARTIFACT_EXCLUDES = [
+export const GENERATED_ARTIFACT_EXCLUDES = [
   STATE_DIR,
   "MEMO_LOG.md",
   "MEMO_LOG.json",
@@ -92,7 +92,7 @@ function computeSha256(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-function computeConfigDigest(config: AiMemoryConfig): string {
+export function computeConfigDigest(config: AiMemoryConfig): string {
   const canonical = JSON.stringify({
     languages: [...config.languages].sort(),
     exclude: [...config.exclude].sort(),
