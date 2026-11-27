@@ -48,6 +48,27 @@ import {
   STATE_DIR
 } from "./diff.js";
 
+import {
+  buildTaskContext,
+  reviewChanges,
+  resolveReviewBaselineName,
+  describeBaselineSelection,
+  estimateTokens,
+  DEFAULT_REVIEW_TASK,
+  BASELINE_AUTO_SELECTED_PREFIX,
+  MAX_CONTEXT_TOKEN_BUDGET,
+  type TokenBudget,
+  type BuildTaskContextOptions,
+  type ReviewChangesOptions,
+  type BaselineSelection,
+} from "./context/index.js";
+import {
+  reviewWorkspaceChanges,
+  compareSnapshots,
+  type ChangeReviewResult,
+  type ReviewWorkspaceChangesOptions,
+} from "./changeReview.js";
+
 export type { AstExtract, StructuralScanOptions };
 export type { DiffResult, FileDiff, ChangeType, FileState };
 // narrows cli options to the config loader contract.
@@ -106,9 +127,25 @@ export {
   listBaselines,
   deleteBaseline,
   verifyBaseline,
+  buildTaskContext,
+  reviewChanges,
+  resolveReviewBaselineName,
+  describeBaselineSelection,
+  estimateTokens,
+  DEFAULT_REVIEW_TASK,
+  BASELINE_AUTO_SELECTED_PREFIX,
+  MAX_CONTEXT_TOKEN_BUDGET,
+  reviewWorkspaceChanges,
+  compareSnapshots,
 };
 
 export type {
+  TokenBudget,
+  BuildTaskContextOptions,
+  ReviewChangesOptions,
+  BaselineSelection,
+  ChangeReviewResult,
+  ReviewWorkspaceChangesOptions,
   InitResult,
   LoadedAiMemoryConfig,
   LoadAiMemoryConfigOptions,

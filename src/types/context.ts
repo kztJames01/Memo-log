@@ -2,7 +2,7 @@ import { z } from "zod";
 import { BASELINE_NAME_REGEX, ISO_TIMESTAMP_REGEX, SHA256_HEX_REGEX } from "./baseline.js";
 
 export const CONTEXT_SCHEMA_VERSION = 1 as const;
-export const DEFAULT_CONTEXT_TOKEN_BUDGET = 4000 as const;
+export const DEFAULT_CONTEXT_TOKEN_BUDGET = 10_000 as const;
 export const DEFAULT_CONTEXT_HARD_BYTE_LIMIT = 256 * 1024; // 256 KiB
 
 export const TaskContextModeSchema = z.enum(["review", "prepare"]);
