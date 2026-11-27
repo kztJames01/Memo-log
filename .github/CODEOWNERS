@@ -1,0 +1,6 @@
+# Configure branch protection to require code-owner review; this file alone
+# does not block merges. Replace the placeholder with a real maintainer team
+# when the repository has one.
+/.github/ @kztJames01
+/src/security/ @kztJames01
+/src/engine/baseline.ts @kztJames01

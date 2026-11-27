@@ -7,16 +7,20 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    
+    # Publishing is an explicit, human-authorized action. Configure this
+    # environment in GitHub with required reviewers and put NPM_TOKEN in that
+    # environment. Without required reviewers this name alone is NOT a gate.
+    environment: npm-publish
+
     permissions:
       contents: read
-      packages: write
+      id-token: write
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       
       - name: Use Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20.x'
           registry-url: 'https://registry.npmjs.org'
@@ -38,6 +42,6 @@ jobs:
         run: npm run build
       
       - name: Publish to npm
-        run: npm publish
+        run: npm publish --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
