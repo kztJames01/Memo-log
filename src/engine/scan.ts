@@ -450,20 +450,39 @@ async function collectAgentNotes(
   return notes;
 }
 
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
+function longestBacktickRun(value: string): number {
+  let longest = 0;
+  for (const match of value.matchAll(/`+/g)) {
+    longest = Math.max(longest, match[0].length);
+  }
+  return longest;
+}
+
+function normalizeAgentNoteBody(body: string): string {
+  return body.replace(/\r\n?/g, "\n").replace(CONTROL_CHARACTERS, "");
+}
+
 function appendSessionNotes(markdown: string, notes: AgentNote[]): string {
   const lines: string[] = [markdown.trimEnd(), "", "## Session Notes (Unverified Agent Metadata)", ""];
 
   for (const note of notes) {
     lines.push(`### ${note.source}`);
+    const body = normalizeAgentNoteBody(note.body);
+    // The fence must be longer than any backtick run in the body, otherwise
+    // repository-controlled text can close the fence and inject headings or
+    // instructions that a downstream agent may treat as trusted memory.
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(body) + 1));
     if (note.format === "json") {
-      lines.push("```json");
+      lines.push(`${fence}json`);
     } else if (note.format === "markdown") {
-      lines.push("```markdown");
+      lines.push(`${fence}markdown`);
     } else {
-      lines.push("```text");
+      lines.push(`${fence}text`);
     }
-    lines.push(note.body.length > 0 ? note.body : "_(empty note)_");
-    lines.push("```");
+    lines.push(body.length > 0 ? body : "_(empty note)_");
+    lines.push(fence);
     lines.push("");
   }
 
