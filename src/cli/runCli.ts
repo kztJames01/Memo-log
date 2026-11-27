@@ -8,6 +8,10 @@ import {
   createDefaultConfig,
   loadEffectiveConfig,
   runScanCommand,
+  createBaseline,
+  listBaselines,
+  deleteBaseline,
+  verifyBaseline,
   CliError,
   ExitCode,
 } from "../engine/index.js";
@@ -45,6 +49,17 @@ interface ScanExecutionOptions {
 interface CommitCommandOptions {
   apply?: boolean;
   dryRun?: boolean;
+}
+
+interface BaselineCommandOptions {
+  name?: string;
+  replace?: boolean;
+  list?: boolean;
+  delete?: string;
+  verify?: string;
+  expect?: string;
+  config?: string | true;
+  format?: "text" | "json";
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -323,6 +338,137 @@ const buildProgram = (): Command => {
       const { validateMemoryJsonFile } = await import("../engine/validate.js");
       const snapshot = validateMemoryJsonFile(file);
       process.stdout.write(`OK schema v${snapshot.version} entries=${snapshot.entries.length}\n`);
+    });
+
+  program
+    .command("baseline")
+    .argument("[targetDir]", "Directory to capture or inspect baselines", ".")
+    .description("Capture, list, or delete explicit immutable review baselines")
+    .option("-n, --name <name>", "Create a named baseline snapshot")
+    .option("--replace", "Explicitly replace an existing baseline with the same name")
+    .option("--list", "List available baselines in the project")
+    .option("--delete <name>", "Delete a named baseline")
+    .option("--verify <name>", "Verify a baseline and print its manifest digest")
+    .option(
+      "--expect <digest>",
+      "With --verify, fail unless the manifest digest matches this pinned value",
+    )
+    .option("-c, --config [path]", "Config file path override")
+    .addOption(
+      new Option("-f, --format <format>", "Output format")
+        .choices(["text", "json"])
+        .default("text"),
+    )
+    .action(async (targetDir: string, options: BaselineCommandOptions) => {
+      const format = options.format ?? "text";
+      const configPath = normalizeOptional(options.config);
+
+      const actionCount =
+        (options.name !== undefined ? 1 : 0) +
+        (options.list === true ? 1 : 0) +
+        (options.delete !== undefined ? 1 : 0) +
+        (options.verify !== undefined ? 1 : 0);
+
+      if (actionCount === 0) {
+        throw new CliError(
+          "Specify one baseline action: --name <name>, --list, --delete <name>, or --verify <name>.",
+          ExitCode.ConfigError,
+        );
+      }
+      if (actionCount > 1) {
+        throw new CliError(
+          "Use only one of --name, --list, --delete, or --verify per invocation.",
+          ExitCode.ConfigError,
+        );
+      }
+      if (options.expect !== undefined && options.verify === undefined) {
+        throw new CliError(
+          "--expect <digest> is only valid together with --verify <name>.",
+          ExitCode.ConfigError,
+        );
+      }
+
+      if (options.list) {
+        const summaries = await listBaselines(targetDir);
+        if (format === "json") {
+          console.log(JSON.stringify({ baselines: summaries }, null, 2));
+          return;
+        }
+        if (summaries.length === 0) {
+          console.log("No baselines found.");
+          return;
+        }
+        for (const item of summaries) {
+          console.log(
+            `${item.name}  files=${item.fileCount}  bytes=${item.totalBytes}  created=${item.createdAt}`,
+          );
+        }
+        return;
+      }
+
+      if (options.delete !== undefined) {
+        await deleteBaseline(targetDir, options.delete);
+        if (format === "json") {
+          console.log(JSON.stringify({ deleted: options.delete }, null, 2));
+        } else {
+          console.log(`Deleted baseline "${options.delete}".`);
+        }
+        return;
+      }
+
+      if (options.verify !== undefined) {
+        const verified = await verifyBaseline(
+          targetDir,
+          options.verify,
+          options.expect,
+        );
+        if (format === "json") {
+          console.log(JSON.stringify(verified, null, 2));
+        } else {
+          console.log(`Baseline "${verified.name}" manifestDigest: ${verified.manifestDigest}`);
+          console.log(
+            options.expect !== undefined
+              ? "Digest matches the pinned value."
+              : "Digest is self-consistent. Pin it outside the repository to detect a full rewrite.",
+          );
+        }
+        return;
+      }
+
+      const name = options.name ?? "";
+      const result = await createBaseline({
+        targetDir,
+        name,
+        replace: Boolean(options.replace),
+        ...(configPath !== undefined ? { config: configPath } : {}),
+      });
+
+      for (const warning of result.manifest.warnings) {
+        console.warn(warning);
+      }
+
+      if (format === "json") {
+        console.log(
+          JSON.stringify(
+            {
+              name: result.manifest.name,
+              replaced: result.replaced,
+              fileCount: result.manifest.fileCount,
+              totalBytes: result.manifest.totalBytes,
+              skippedCount: result.manifest.skipped.length,
+              manifestDigest: result.manifest.manifestDigest,
+              manifestPath: result.manifestPath,
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        const verb = result.replaced ? "Replaced" : "Created";
+        console.log(
+          `${verb} baseline "${result.manifest.name}" (${result.manifest.fileCount} files, ${result.manifest.totalBytes} bytes).`,
+        );
+      }
     });
 
   return program;

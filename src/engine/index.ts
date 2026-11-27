@@ -15,6 +15,20 @@ import {
   type ScanExecutionOptions
 } from "./scan.js";
 import { CliError, ExitCode } from "./errors.js";
+import {
+  validateBaselineName,
+  createBaseline,
+  loadBaseline,
+  readBaselineBlob,
+  listBaselines,
+  deleteBaseline,
+  verifyBaseline,
+  type CreateBaselineOptions,
+  type CreateBaselineResult,
+  type LoadBaselineOptions,
+  type LoadedBaseline,
+  type VerifiedBaseline,
+} from "./baseline.js";
 import type { AstExtract, StructuralScanOptions } from "../types/scan.js";
 import {
   diffStates,
@@ -85,6 +99,13 @@ export {
   clearState,
   getDiffSummary,
   STATE_DIR,
+  validateBaselineName,
+  createBaseline,
+  loadBaseline,
+  readBaselineBlob,
+  listBaselines,
+  deleteBaseline,
+  verifyBaseline,
 };
 
 export type {
@@ -95,5 +116,10 @@ export type {
   OutputFormat,
   RunScanCommandInput,
   RunScanCommandResult,
-  ScanExecutionOptions
+  ScanExecutionOptions,
+  CreateBaselineOptions,
+  CreateBaselineResult,
+  LoadBaselineOptions,
+  LoadedBaseline,
+  VerifiedBaseline,
 };
