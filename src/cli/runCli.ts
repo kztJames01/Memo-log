@@ -4,6 +4,9 @@ import {
   InvalidArgumentError,
   Option,
 } from "commander";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   createDefaultConfig,
   loadEffectiveConfig,
@@ -12,9 +15,15 @@ import {
   listBaselines,
   deleteBaseline,
   verifyBaseline,
+  buildTaskContext,
+  reviewChanges,
   CliError,
   ExitCode,
+  STATE_DIR,
 } from "../engine/index.js";
+import { resolveSafeWritePath, resolveSecureRoot, SecurityPathError, normalizeRelativePath } from "../security/index.js";
+import { renderContextJson, renderContextMarkdown } from "../output/contextRenderer.js";
+import { DEFAULT_CONTEXT_HARD_BYTE_LIMIT, DEFAULT_CONTEXT_TOKEN_BUDGET } from "../types/context.js";
 import type { AuditOptions } from "./audit.js";
 import type { ParsedFile } from "../parsers/types.js";
 import { formatScanHelp } from "./scanHelp.js";
@@ -61,6 +70,18 @@ interface BaselineCommandOptions {
   config?: string | true;
   format?: "text" | "json";
 }
+
+interface ContextCommandOptions {
+  dir: string;
+  task?: string;
+  baseline?: string;
+  budget: string;
+  format: "md" | "json";
+  out?: string;
+  config?: string | true;
+}
+
+const NEXT_STEP_HINT = 'Next: let your agent work, then run: memo-log review "<your task>"';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;  // Type guard for Record type
@@ -146,6 +167,120 @@ const runCommitsCommand = async (
 
   if (dryRun) {
     console.log("\nDry-run mode. Re-run with --apply to execute commits.");
+  }
+};
+
+// Explicit, never-overwriting default name for the zero-flag `memo-log baseline` flow.
+const timestampedBaselineName = async (targetDir: string): Promise<string> => {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/\.\d+Z$/, "")
+    .replace(/[-:]/g, "")
+    .replace("T", "-");
+  const base = `base-${stamp}`;
+  const existing = new Set((await listBaselines(targetDir)).map((item) => item.name));
+  if (!existing.has(base)) {
+    return base;
+  }
+  for (let suffix = 2; suffix < 100; suffix += 1) {
+    const candidate = `${base}-${suffix}`;
+    if (!existing.has(candidate)) {
+      return candidate;
+    }
+  }
+  throw new CliError(
+    "Could not choose a unique baseline name; pass --name <name> explicitly.",
+    ExitCode.ConfigError,
+  );
+};
+
+const parseBudgetOption = (raw: string): number | "max" => {
+  if (raw === "max") {
+    return "max";
+  }
+  if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+    throw new CliError(
+      '--budget must be a positive integer number of tokens or "max".',
+      ExitCode.ConfigError,
+    );
+  }
+  return Number(raw);
+};
+
+// Atomic, root-contained write for --out. Refuses the baseline store so a report can
+// never overwrite baseline evidence.
+const writeContainedOutput = async (dir: string, out: string, content: string): Promise<string> => {
+  const rootDir = await resolveSecureRoot(dir);
+  const target = await resolveSafeWritePath(rootDir, out);
+  const relative = normalizeRelativePath(path.relative(rootDir, target));
+  if (relative === STATE_DIR || relative.startsWith(`${STATE_DIR}/`)) {
+    throw new CliError(`--out must not point inside ${STATE_DIR}/.`, ExitCode.ConfigError);
+  }
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const tmp = await resolveSafeWritePath(rootDir, `${target}.${randomUUID()}.tmp`);
+  try {
+    await fsp.writeFile(tmp, content, { encoding: "utf8", flag: "wx" });
+    await fsp.rename(tmp, target);
+  } catch (error) {
+    await fsp.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  return relative;
+};
+
+const runContextCommand = async (
+  kind: "context" | "review",
+  taskArgument: string | undefined,
+  options: ContextCommandOptions,
+): Promise<void> => {
+  if (taskArgument !== undefined && options.task !== undefined) {
+    throw new CliError(
+      "Provide the task either as an argument or with --task, not both.",
+      ExitCode.ConfigError,
+    );
+  }
+  const task = taskArgument ?? options.task;
+  const budgetTokens = parseBudgetOption(options.budget);
+  const config = normalizeOptional(options.config);
+
+  try {
+    let result;
+    if (kind === "context") {
+      if (task === undefined) {
+        throw new CliError(
+          'A task is required: memo-log context "<your task>" (or pass --task).',
+          ExitCode.ConfigError,
+        );
+      }
+      result = await buildTaskContext({
+        targetDir: options.dir,
+        task,
+        baselineName: options.baseline,
+        budgetTokens,
+        config,
+      });
+    } else {
+      result = await reviewChanges({
+        targetDir: options.dir,
+        task,
+        baselineName: options.baseline,
+        budgetTokens,
+        config,
+      });
+    }
+
+    const rendered = options.format === "json" ? renderContextJson(result) : renderContextMarkdown(result);
+    if (options.out !== undefined) {
+      const written = await writeContainedOutput(options.dir, options.out, rendered);
+      console.error(`Wrote ${written}`);
+    } else {
+      process.stdout.write(rendered);
+    }
+  } catch (error) {
+    if (error instanceof SecurityPathError) {
+      throw new CliError(error.message, ExitCode.SecurityError);
+    }
+    throw error;
   }
 };
 
@@ -343,7 +478,9 @@ const buildProgram = (): Command => {
   program
     .command("baseline")
     .argument("[targetDir]", "Directory to capture or inspect baselines", ".")
-    .description("Capture, list, or delete explicit immutable review baselines")
+    .description(
+      "Capture a review baseline before an agent works (no flags needed), or list, delete or verify baselines",
+    )
     .option("-n, --name <name>", "Create a named baseline snapshot")
     .option("--replace", "Explicitly replace an existing baseline with the same name")
     .option("--list", "List available baselines in the project")
@@ -369,12 +506,6 @@ const buildProgram = (): Command => {
         (options.delete !== undefined ? 1 : 0) +
         (options.verify !== undefined ? 1 : 0);
 
-      if (actionCount === 0) {
-        throw new CliError(
-          "Specify one baseline action: --name <name>, --list, --delete <name>, or --verify <name>.",
-          ExitCode.ConfigError,
-        );
-      }
       if (actionCount > 1) {
         throw new CliError(
           "Use only one of --name, --list, --delete, or --verify per invocation.",
@@ -435,7 +566,14 @@ const buildProgram = (): Command => {
         return;
       }
 
-      const name = options.name ?? "";
+      if (actionCount === 0 && options.replace === true) {
+        throw new CliError(
+          "--replace needs an explicit --name <name>; the default timestamped baseline never overwrites.",
+          ExitCode.ConfigError,
+        );
+      }
+      const isDefaultCapture = actionCount === 0;
+      const name = options.name ?? (await timestampedBaselineName(targetDir));
       const result = await createBaseline({
         targetDir,
         name,
@@ -458,6 +596,7 @@ const buildProgram = (): Command => {
               skippedCount: result.manifest.skipped.length,
               manifestDigest: result.manifest.manifestDigest,
               manifestPath: result.manifestPath,
+              ...(isDefaultCapture ? { next: NEXT_STEP_HINT.replace(/^Next: /, "") } : {}),
             },
             null,
             2,
@@ -468,8 +607,47 @@ const buildProgram = (): Command => {
         console.log(
           `${verb} baseline "${result.manifest.name}" (${result.manifest.fileCount} files, ${result.manifest.totalBytes} bytes).`,
         );
+        if (isDefaultCapture) {
+          console.log(NEXT_STEP_HINT);
+        }
       }
     });
+
+  const addContextOptions = (command: Command): Command =>
+    command
+      .option("--dir <path>", "Project directory", ".")
+      .option("-t, --task <text>", "Task description (alternative to the positional argument)")
+      .option("-b, --baseline <name>", "Baseline to compare against")
+      .option(
+        "--budget <tokens>",
+        `Approximate token budget for the output, or "max" for the ${DEFAULT_CONTEXT_HARD_BYTE_LIMIT / 1024} KiB hard limit`,
+        String(DEFAULT_CONTEXT_TOKEN_BUDGET),
+      )
+      .addOption(
+        new Option("-f, --format <format>", "Output format").choices(["md", "json"]).default("md"),
+      )
+      .option("-o, --out <path>", "Write the report to a file inside the project instead of stdout")
+      .option("-c, --config [path]", "Config file path override");
+
+  addContextOptions(
+    program
+      .command("context")
+      .argument("[task]", "What you are about to work on")
+      .description(
+        "Prepare task context before agent work (no baseline needed); with --baseline it reviews changes",
+      ),
+  ).action(async (task: string | undefined, options: ContextCommandOptions) => {
+    await runContextCommand("context", task, options);
+  });
+
+  addContextOptions(
+    program
+      .command("review")
+      .argument("[task]", "What the agent was asked to do")
+      .description("Review what changed since the latest (or --baseline) baseline, grounded in source"),
+  ).action(async (task: string | undefined, options: ContextCommandOptions) => {
+    await runContextCommand("review", task, options);
+  });
 
   return program;
 };
