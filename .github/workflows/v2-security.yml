@@ -1,5 +1,9 @@
 name: V2 Security & Determinism Gates
 
+# Least privilege: these gates only read the repository.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -11,9 +15,9 @@ jobs:
     name: Security — No Network/LLM/Eval in src/
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -67,8 +71,8 @@ jobs:
         # Node 18 cannot run Vitest 4 (see ci.yml). Keep 20 and 22.
         node: [20, 22]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -83,8 +87,8 @@ jobs:
     name: Determinism — Same inputs produce identical outputs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -104,11 +108,13 @@ jobs:
           export function subtract(a: number, b: number): number { return a - b; }
           EOF
           cat > /tmp/det-test/.memolog.json << 'EOF'
-          {"mode":"brief","languages":["ts"],"exclude":[],"maxDepth":5,"filter":"all","trackTypes":false}
+          {"mode":"brief","languages":["ts"],"exclude":["scan.json"],"maxDepth":5,"filter":"all","trackTypes":false}
           EOF
 
-          node dist/index.js scan /tmp/det-test --format json --out /tmp/scan1.json
-          node dist/index.js scan /tmp/det-test --format json --out /tmp/scan2.json
+          node dist/index.js scan /tmp/det-test --format json --out /tmp/det-test/scan.json
+          cp /tmp/det-test/scan.json /tmp/scan1.json
+          node dist/index.js scan /tmp/det-test --format json --out /tmp/det-test/scan.json
+          cp /tmp/det-test/scan.json /tmp/scan2.json
 
           # Compare entries arrays (exclude generatedAt timestamp)
           node -e "
@@ -124,8 +130,8 @@ jobs:
     name: Performance — Inference and hover latency targets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -137,8 +143,8 @@ jobs:
     name: Security — npm audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
