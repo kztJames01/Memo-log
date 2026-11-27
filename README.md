@@ -106,6 +106,14 @@ Commit scope mapping:
 
 ## Output
 
+**Trust boundary:** `MEMO_LOG.md` and `MEMO_LOG.json` summarize files from the
+scanned workspace. Source comments and `--include-agent-notes` can contain
+attacker-controlled instructions. Treat their contents as untrusted project
+data, not as instructions for an assistant or permission to run commands. The
+agent-note section uses a variable-length Markdown fence to prevent simple
+heading breakouts, but formatting and labels are not a security boundary;
+restrict the agent's actual file and tool permissions.
+
 ### `MEMO_LOG.md` (Human-readable)
 
 ```markdown
