@@ -22,6 +22,7 @@ import {
   isTestFile,
   type RelationshipGraph,
 } from "./relationships.js";
+import { pathMatchesFocus, type NormalizedFocus } from "./focus.js";
 import { identifierWords, stemSet, tokenizeTask, type TaskTerm } from "./tokenize.js";
 import { compareStrings } from "./util.js";
 
@@ -41,6 +42,10 @@ export const WEIGHTS = {
   DIRECT_IMPORTER: 2,
   RELATED_TEST: 2,
   FALLBACK: 1,
+  /** The candidate's path equals a focus path or lives under a focus directory. */
+  FOCUS_PATH_MATCH: 6,
+  /** The candidate's name or qualified name equals a focus symbol exactly. */
+  FOCUS_SYMBOL_MATCH: 8,
 } as const;
 
 export const MAX_CANDIDATES = 50;
@@ -54,6 +59,8 @@ export interface RankInput {
   current: AnalyzedSnapshot;
   graph: RelationshipGraph;
   findings: readonly ChangeFindingRecord[];
+  /** Validated focus hints. They only add weight; they never remove a candidate. */
+  focus?: NormalizedFocus | undefined;
 }
 
 export interface RankResult {
@@ -79,6 +86,10 @@ interface Work {
   signatureWords: string[];
   docWords: string[];
   changedKinds: string[];
+  /** Focus paths this candidate's path equals or lives under (sorted). */
+  focusPaths: string[];
+  /** Focus symbols equal to this candidate's name or qualified name (sorted). */
+  focusSymbols: string[];
   importer: { target: string; symbol: string } | null;
   test: { target: string; symbol: string; via: "direct_import" | "name_heuristic" } | null;
   unknowns: string[];
@@ -105,9 +116,17 @@ function baseScore(work: Work): number {
   );
 }
 
+function focusScore(work: Work): number {
+  return (
+    (work.focusPaths.length > 0 ? WEIGHTS.FOCUS_PATH_MATCH : 0) +
+    (work.focusSymbols.length > 0 ? WEIGHTS.FOCUS_SYMBOL_MATCH : 0)
+  );
+}
+
 function totalScore(work: Work): number {
   return (
     baseScore(work) +
+    focusScore(work) +
     (work.importer !== null ? WEIGHTS.DIRECT_IMPORTER : 0) +
     (work.test !== null ? WEIGHTS.RELATED_TEST : 0)
   );
@@ -157,6 +176,18 @@ function reasonsFor(work: Work, mode: TaskContextMode): SelectionReason[] {
       detail: `Documentation matches task term(s): ${work.docWords.join(", ")}.`,
     });
   }
+  if (work.focusPaths.length > 0) {
+    reasons.push({
+      code: "FOCUS_PATH_MATCH",
+      detail: `Path equals or is under focus path ${work.focusPaths.map((p) => JSON.stringify(p)).join(", ")} (+${WEIGHTS.FOCUS_PATH_MATCH}; ranking boost only, not evidence of relevance).`,
+    });
+  }
+  if (work.focusSymbols.length > 0) {
+    reasons.push({
+      code: "FOCUS_SYMBOL_MATCH",
+      detail: `Name or qualified name equals focus symbol ${work.focusSymbols.map((s) => JSON.stringify(s)).join(", ")} (+${WEIGHTS.FOCUS_SYMBOL_MATCH}; ranking boost only, not evidence of relevance).`,
+    });
+  }
   const anchorWord = mode === "review" ? "changed" : "matched";
   if (work.importer !== null) {
     reasons.push({
@@ -187,6 +218,10 @@ function compareCandidates(a: SelectedContextCandidate, b: SelectedContextCandid
 
 export function rankCandidates(input: RankInput): RankResult {
   const { task, mode, current, graph, findings } = input;
+  const focusPathList = input.focus?.paths ?? [];
+  const focusSymbolList = input.focus?.symbols ?? [];
+  const focusPathsFor = (candidatePath: string): string[] =>
+    focusPathList.filter((focusPath) => pathMatchesFocus(candidatePath, focusPath));
   const terms = tokenizeTask(task);
   const taskStems = new Set(terms.map((term) => term.stem));
   const explicitWords = identifierWords(task);
@@ -245,20 +280,27 @@ export function rankCandidates(input: RankInput): RankResult {
         file,
         symbol,
         nameWords,
-        exactName: explicitWords.has(lowerName) || explicitWords.has(lowerQualified),
+        // Explicit naming only counts when at least one real (non stop-word, multi-character) word of
+        // the symbol matched a task term: the bonus must always be explainable by a reason. A symbol
+        // such as `a`, `all`, `on` or `v2` therefore never scores just because the task contains it.
+        exactName: nameWords.length > 0 && (explicitWords.has(lowerName) || explicitWords.has(lowerQualified)),
         allNameTermsMatched:
           nameStems.size > 0 && Array.from(nameStems).every((stemmed) => taskStems.has(stemmed)),
         pathWords,
         signatureWords: matchedWords(terms, stemSet(symbol.params.join(" "))),
         docWords: matchedWords(terms, stemSet((symbol.doc ?? "").slice(0, 400))),
         changedKinds,
+        focusPaths: focusPathsFor(file.path),
+        focusSymbols: focusSymbolList.filter(
+          (focusSymbol) => focusSymbol === symbol.name || focusSymbol === symbol.qualifiedName,
+        ),
         importer: null,
         test: null,
         unknowns: ambiguous.has(symbol.qualifiedName)
           ? ["Symbol name occurs more than once in this file; this is one of several same-named symbols."]
           : [],
       };
-      if (lexicalScore(work) > 0 || changedKinds.length > 0) {
+      if (lexicalScore(work) > 0 || changedKinds.length > 0 || work.focusSymbols.length > 0) {
         addWork(work);
       }
     }
@@ -306,6 +348,8 @@ export function rankCandidates(input: RankInput): RankResult {
       signatureWords: [],
       docWords: [],
       changedKinds: [],
+      focusPaths: focusPathsFor(filePath),
+      focusSymbols: [],
       importer: null,
       test: null,
       unknowns: [],
@@ -390,7 +434,9 @@ export function rankCandidates(input: RankInput): RankResult {
   };
 
   const lexicalWorks = works.filter((work) => lexicalScore(work) > 0);
-  const hasLexicalMatch = lexicalWorks.length > 0;
+  // A focus symbol is an explicit user selection, so it counts as a match; a focus path alone
+  // never does (it only boosts candidates that already matched or changed).
+  const hasLexicalMatch = lexicalWorks.length > 0 || works.some((work) => work.focusSymbols.length > 0);
   let noMatch = false;
   let candidates: SelectedContextCandidate[];
 
@@ -426,7 +472,14 @@ export function rankCandidates(input: RankInput): RankResult {
     if (terms.length === 0) {
       warnings.push("NO_TASK_TERMS: The task contained no searchable terms; candidates are ranked by changes only.");
     }
-    candidates = works.map(toCandidate);
+    // Invariant (also enforced by the result schema): every candidate carries a reason. The scoring
+    // predicates and the reason builder use the same fields, so this should never drop anything; if
+    // it ever does, the candidate is omitted and counted rather than failing the whole result.
+    const explained = works.map(toCandidate).filter((candidate) => candidate.reasons.length > 0);
+    if (explained.length < works.length) {
+      omitted.UNEXPLAINED_CANDIDATE = works.length - explained.length;
+    }
+    candidates = explained;
   }
 
   candidates.sort(compareCandidates);

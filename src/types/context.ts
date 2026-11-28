@@ -18,6 +18,9 @@ export const SelectionReasonCodeSchema = z.enum([
   "DIRECT_IMPORTER",
   "RELATED_TEST",
   "FALLBACK",
+  // Additive (Day 4): explicit user focus. Results without these codes stay valid.
+  "FOCUS_PATH_MATCH",
+  "FOCUS_SYMBOL_MATCH",
 ]);
 export type SelectionReasonCode = z.infer<typeof SelectionReasonCodeSchema>;
 
