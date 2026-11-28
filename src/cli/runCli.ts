@@ -17,6 +17,7 @@ import {
   verifyBaseline,
   buildTaskContext,
   reviewChanges,
+  DiskStructuralCache,
   CliError,
   ExitCode,
   STATE_DIR,
@@ -79,6 +80,11 @@ interface ContextCommandOptions {
   format: "md" | "json";
   out?: string;
   config?: string | true;
+  /** --cache: opt in to the on-disk structural parse cache (default off). */
+  cache?: boolean;
+  expectDigest?: string;
+  focusPath?: string[];
+  focusSymbol?: string[];
 }
 
 const NEXT_STEP_HINT = 'Next: let your agent work, then run: memo-log review "<your task>"';
@@ -228,6 +234,11 @@ const writeContainedOutput = async (dir: string, out: string, content: string): 
   return relative;
 };
 
+// Repeatable, non-variadic option collector: a value never swallows the positional task.
+const collectOption = (value: string, previous: string[]): string[] => [...previous, value];
+
+const SHA256_FLAG_REGEX = /^[0-9a-fA-F]{64}$/;
+
 const runContextCommand = async (
   kind: "context" | "review",
   taskArgument: string | undefined,
@@ -242,8 +253,30 @@ const runContextCommand = async (
   const task = taskArgument ?? options.task;
   const budgetTokens = parseBudgetOption(options.budget);
   const config = normalizeOptional(options.config);
+  if (options.expectDigest !== undefined && !SHA256_FLAG_REGEX.test(options.expectDigest)) {
+    throw new CliError(
+      "--expect-digest must be a SHA-256 digest: 64 hexadecimal characters.",
+      ExitCode.ConfigError,
+    );
+  }
+  if (options.expectDigest !== undefined && kind === "context" && options.baseline === undefined) {
+    throw new CliError(
+      "--expect-digest pins a baseline; pass --baseline <name> with `context`, or use `review`.",
+      ExitCode.ConfigError,
+    );
+  }
 
   try {
+    // Opt-in only: cached analyses are not integrity-verified (the core adds a warning, and
+    // ignores the disk cache entirely under --expect-digest). Even when enabled it writes only if
+    // .memo-log/ already exists.
+    const cache = options.cache === true ? await DiskStructuralCache.open(options.dir) : undefined;
+    const shared = {
+      cache,
+      expectDigest: options.expectDigest,
+      focusPaths: options.focusPath,
+      focusSymbols: options.focusSymbol,
+    };
     let result;
     if (kind === "context") {
       if (task === undefined) {
@@ -258,6 +291,7 @@ const runContextCommand = async (
         baselineName: options.baseline,
         budgetTokens,
         config,
+        ...shared,
       });
     } else {
       result = await reviewChanges({
@@ -266,6 +300,7 @@ const runContextCommand = async (
         baselineName: options.baseline,
         budgetTokens,
         config,
+        ...shared,
       });
     }
 
@@ -627,12 +662,33 @@ const buildProgram = (): Command => {
         new Option("-f, --format <format>", "Output format").choices(["md", "json"]).default("md"),
       )
       .option("-o, --out <path>", "Write the report to a file inside the project instead of stdout")
-      .option("-c, --config [path]", "Config file path override");
+      .option("-c, --config [path]", "Config file path override")
+      .option(
+        "--cache",
+        "Use the on-disk structural parse cache (.memo-log/structural-cache.json). Off by default: cached analyses are not integrity-verified; ignored when --expect-digest is set",
+      )
+      .option(
+        "--expect-digest <sha256>",
+        "Require the baseline manifest digest to equal this value (64 hex characters) and verify its blobs",
+      )
+      .option(
+        "--focus-path <path>",
+        "Boost a file or directory in the ranking; repeat the flag for more (never excludes anything)",
+        collectOption,
+        [] as string[],
+      )
+      .option(
+        "--focus-symbol <name>",
+        "Boost an exact symbol or qualified name in the ranking; repeat the flag for more (never excludes anything)",
+        collectOption,
+        [] as string[],
+      );
 
   addContextOptions(
     program
       .command("context")
       .argument("[task]", "What you are about to work on")
+      .allowExcessArguments(false)
       .description(
         "Prepare task context before agent work (no baseline needed); with --baseline it reviews changes",
       ),
@@ -644,6 +700,7 @@ const buildProgram = (): Command => {
     program
       .command("review")
       .argument("[task]", "What the agent was asked to do")
+      .allowExcessArguments(false)
       .description("Review what changed since the latest (or --baseline) baseline, grounded in source"),
   ).action(async (task: string | undefined, options: ContextCommandOptions) => {
     await runContextCommand("review", task, options);
