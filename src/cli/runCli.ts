@@ -87,6 +87,18 @@ interface ContextCommandOptions {
   focusSymbol?: string[];
 }
 
+interface McpCommandOptions {
+  transport: "stdio" | "http";
+  host?: string;
+  port?: string;
+  root: string[];
+  allowedHost: string[];
+  authTokenFile?: string;
+  stateless?: boolean;
+  authToken?: string;
+  token?: string;
+}
+
 const NEXT_STEP_HINT = 'Next: let your agent work, then run: memo-log review "<your task>"';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -317,6 +329,63 @@ const runContextCommand = async (
     }
     throw error;
   }
+};
+
+const runMcpCommand = async (options: McpCommandOptions): Promise<void> => {
+  if (options.authToken !== undefined || options.token !== undefined) {
+    // Deliberately does not echo the value: a token on the command line leaks through process lists and history.
+    throw new CliError(
+      "The token must not be passed as an argument. Set MEMO_LOG_MCP_TOKEN or use --auth-token-file <path>.",
+      ExitCode.ConfigError,
+    );
+  }
+  const httpOnly: string[] = [];
+  if (options.host !== undefined) httpOnly.push("--host");
+  if (options.port !== undefined) httpOnly.push("--port");
+  if (options.allowedHost.length > 0) httpOnly.push("--allowed-host");
+  if (options.authTokenFile !== undefined) httpOnly.push("--auth-token-file");
+  if (options.stateless === true) httpOnly.push("--stateless");
+  if (options.transport === "stdio" && httpOnly.length > 0) {
+    throw new CliError(`${httpOnly.join(", ")} only apply with --transport http.`, ExitCode.ConfigError);
+  }
+  let port: number | undefined;
+  if (options.port !== undefined) {
+    if (!/^\d{1,5}$/.test(options.port) || Number(options.port) > 65535) {
+      throw new CliError("--port must be an integer between 0 and 65535.", ExitCode.ConfigError);
+    }
+    port = Number(options.port);
+  }
+  const roots = options.root.length > 0 ? options.root : [process.cwd()];
+  // Loaded lazily: the SDK is only needed by this command.
+  const { McpStartupError, loadAuthToken } = await import("../mcp/security.js");
+  try {
+    if (options.transport === "http") {
+      const { runMcpHttpServer } = await import("../mcp/httpServer.js");
+      const authToken = await loadAuthToken({
+        tokenFile: options.authTokenFile,
+        warn: (message) => void process.stderr.write(`${message}\n`),
+      });
+      await runMcpHttpServer({
+        roots,
+        host: options.host,
+        port,
+        stateless: options.stateless,
+        allowedHosts: options.allowedHost,
+        authToken,
+      });
+    } else {
+      const { startStdioMcpServer } = await import("../mcp/server.js");
+      const handle = await startStdioMcpServer({ roots });
+      await handle.closed;
+    }
+  } catch (error) {
+    if (error instanceof McpStartupError) {
+      throw new CliError(error.message, ExitCode.ConfigError);
+    }
+    throw error;
+  }
+  // Stopped cleanly: do not let a stray handle keep the process alive.
+  setTimeout(() => process.exit(process.exitCode ?? 0), 3000).unref();
 };
 
 const buildProgram = (): Command => {
@@ -705,6 +774,37 @@ const buildProgram = (): Command => {
   ).action(async (task: string | undefined, options: ContextCommandOptions) => {
     await runContextCommand("review", task, options);
   });
+
+  program
+    .command("mcp")
+    .description("Run the read-only MCP server (stdio by default; --transport http for Streamable HTTP)")
+    .addOption(new Option("--transport <transport>", "Transport").choices(["stdio", "http"]).default("stdio"))
+    .option("--host <host>", "HTTP bind address (default 127.0.0.1); a non-loopback host requires a token")
+    .option("--port <port>", "HTTP port (default 3847; 0 picks a free port)")
+    .option(
+      "--root <dir>",
+      "Approved project root (default: current directory); repeat the flag for more",
+      collectOption,
+      [] as string[],
+    )
+    .option(
+      "--allowed-host <host>",
+      "Additional accepted Host header value for HTTP; repeat the flag for more",
+      collectOption,
+      [] as string[],
+    )
+    .option(
+      "--auth-token-file <path>",
+      "HTTP: read the bearer token (at least 32 characters) from this file; otherwise MEMO_LOG_MCP_TOKEN is used",
+    )
+    .option("--stateless", "HTTP: no sessions; a fresh server per request")
+    // Rejected on purpose (see runMcpCommand); registered so the value is never echoed in a parse error.
+    .addOption(new Option("--auth-token <value>").hideHelp())
+    .addOption(new Option("--token <value>").hideHelp())
+    .allowExcessArguments(false)
+    .action(async (options: McpCommandOptions) => {
+      await runMcpCommand(options);
+    });
 
   return program;
 };
