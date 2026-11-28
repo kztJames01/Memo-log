@@ -15,7 +15,13 @@ import {
   type TaskContextMode,
   type TaskContextResultV1,
 } from "../../types/context.js";
-import { listBaselines, loadBaseline, validateBaselineName, type LoadedBaseline } from "../baseline.js";
+import {
+  listBaselines,
+  loadBaseline,
+  validateBaselineName,
+  verifyBaseline,
+  type LoadedBaseline,
+} from "../baseline.js";
 import { analysisMap, compareSnapshots, type ChangeReviewResult } from "../changeReview.js";
 import { CliError, ExitCode } from "../errors.js";
 import {
@@ -24,6 +30,8 @@ import {
   loadCurrentSnapshot,
   type UnparsedFile,
 } from "../snapshots.js";
+import type { StructuralCache } from "../structuralCache.js";
+import { normalizeFocus } from "./focus.js";
 import { rankCandidates } from "./ranker.js";
 import { buildRelationshipGraph } from "./relationships.js";
 import { compareStrings } from "./util.js";
@@ -65,6 +73,19 @@ export interface BuildTaskContextOptions {
   analyze?: AnalyzeFileOptions | undefined;
   /** Extra machine-readable warnings to include (counted against the budget). */
   extraWarnings?: readonly string[] | undefined;
+  /** Optional parse cache. Without it nothing is cached and nothing extra is written. */
+  cache?: StructuralCache | undefined;
+  /**
+   * Pin the baseline: its manifest digest must equal this value (64 hex characters, ideally stored
+   * outside the project) and its blobs must verify, before any blob is analyzed.
+   */
+  expectDigest?: string | undefined;
+  /** Files or directories (relative to the project root) to boost in the ranking. Never excludes anything. */
+  focusPaths?: readonly string[] | undefined;
+  /** Exact symbol names or qualified names to boost in the ranking. Never excludes anything. */
+  focusSymbols?: readonly string[] | undefined;
+  /** Throw BUDGET_TOO_SMALL instead of returning a warning when the metadata exceeds the requested budget. */
+  strictBudget?: boolean | undefined;
 }
 
 /** chars / 4, plus a 15% safety margin. This is an estimate, never a tokenizer count. */
@@ -100,6 +121,35 @@ function normalizeBudget(budgetTokens: TokenBudget | undefined): number {
     throw new CliError("The token budget must be a positive integer.", ExitCode.ConfigError);
   }
   return budget;
+}
+
+function normalizeExpectDigest(expectDigest: string | undefined, baselineName: string | undefined): string | undefined {
+  if (expectDigest === undefined) {
+    return undefined;
+  }
+  if (typeof expectDigest !== "string" || !/^[0-9a-fA-F]{64}$/.test(expectDigest)) {
+    throw new CliError("Invalid expectDigest: expected 64 hexadecimal characters (a SHA-256 digest).", ExitCode.ConfigError);
+  }
+  if (baselineName === undefined) {
+    throw new CliError(
+      "expectDigest pins a baseline, but no baseline was selected (review mode with --baseline is required).",
+      ExitCode.ConfigError,
+    );
+  }
+  return expectDigest.toLowerCase();
+}
+
+/** Fails closed unless the loaded baseline is the pinned one and all of its blobs verify. */
+async function assertPinnedBaseline(rootDir: string, loaded: LoadedBaseline, expectDigest: string): Promise<void> {
+  const actual = loaded.manifest.manifestDigest;
+  if (actual !== expectDigest) {
+    throw new CliError(
+      `BASELINE_DIGEST_MISMATCH: baseline "${loaded.manifest.name}" has manifest digest ${actual} but ${expectDigest} was pinned. The baseline was modified or replaced after it was pinned.`,
+      ExitCode.ConfigError,
+    );
+  }
+  // Re-verifies the manifest digest and every blob hash, before any blob is analyzed.
+  await verifyBaseline(rootDir, loaded.manifest.name, expectDigest);
 }
 
 function dedupeStrings(values: readonly string[]): string[] {
@@ -345,11 +395,31 @@ export async function buildTaskContext(options: BuildTaskContextOptions): Promis
   const requestedTokens = normalizeBudget(options.budgetTokens);
   const mode: TaskContextMode = options.baselineName === undefined ? "prepare" : "review";
   const analyze = options.analyze ?? {};
+  const focus = normalizeFocus(options);
+  const expectDigest = normalizeExpectDigest(options.expectDigest, options.baselineName);
+
+  // A disk cache is read back from a file that anything able to write .memo-log/ could have
+  // altered, so it is never used under a pinned digest (that would defeat the pin), and when it
+  // is used the result says its analyses are unverified. A memory cache is always trusted.
+  const diskCache = options.cache?.kind === "disk";
+  const cache = diskCache && expectDigest !== undefined ? undefined : options.cache;
+  const cacheWarnings = !diskCache
+    ? []
+    : expectDigest !== undefined
+      ? [
+          "DISK_CACHE_IGNORED_WITH_PIN: The disk cache was not used because a baseline digest is pinned (--expect-digest); every file was parsed from source.",
+        ]
+      : [
+          "DISK_CACHE_UNVERIFIED: Cached structural analyses are read from .memo-log/structural-cache.json and are not integrity-verified; omit --cache, or pin the baseline with --expect-digest, to parse every file from source.",
+        ];
 
   const rootDir = await resolveSecureRoot(options.targetDir);
   let loaded: LoadedBaseline | undefined;
   if (options.baselineName !== undefined) {
     loaded = await loadBaseline(rootDir, options.baselineName, { verifyBlobs: false });
+    if (expectDigest !== undefined) {
+      await assertPinnedBaseline(rootDir, loaded, expectDigest);
+    }
   }
   const scope = resolveWorkspaceScope({
     rootDir,
@@ -357,12 +427,12 @@ export async function buildTaskContext(options: BuildTaskContextOptions): Promis
     ...(options.config !== undefined ? { config: options.config } : {}),
   });
 
-  const current = await loadCurrentSnapshot(rootDir, scope.scope, analyze);
+  const current = await loadCurrentSnapshot(rootDir, scope.scope, analyze, cache);
   const currentGraph = buildRelationshipGraph(analysisMap(current));
 
   let review: ChangeReviewResult = { findings: [], unparsedFiles: [], warnings: [] };
   if (loaded !== undefined) {
-    const baseline = await loadBaselineSnapshot(loaded, analyze);
+    const baseline = await loadBaselineSnapshot(loaded, analyze, cache);
     review = compareSnapshots({
       baseline,
       current,
@@ -373,13 +443,22 @@ export async function buildTaskContext(options: BuildTaskContextOptions): Promis
   const unparsed: UnparsedFile[] =
     loaded !== undefined ? review.unparsedFiles : collectUnparsedFiles(current);
 
-  const ranked = rankCandidates({ task, mode, current, graph: currentGraph, findings: review.findings });
+  const ranked = rankCandidates({
+    task,
+    mode,
+    current,
+    graph: currentGraph,
+    findings: review.findings,
+    focus,
+  });
 
   const warnings: string[] = [];
   const unparsedListed = capList(unparsed, "unparsedFiles", warnings);
   const unresolvedListed = capList(currentGraph.unresolved, "unresolvedImports", warnings);
+  const exclusionsListed = capList(scope.exclusionsApplied, "exclusionsApplied", warnings);
   const allWarnings = dedupeStrings([
     ...(options.extraWarnings ?? []),
+    ...cacheWarnings,
     ...current.warnings.slice(0, 10),
     ...review.warnings,
     ...ranked.warnings,
@@ -415,7 +494,7 @@ export async function buildTaskContext(options: BuildTaskContextOptions): Promis
         specifier: entry.specifier,
         reason: entry.reason,
       })),
-      exclusionsApplied: scope.exclusionsApplied,
+      exclusionsApplied: exclusionsListed,
     },
     findings: [],
     selected: [],
@@ -431,7 +510,10 @@ export async function buildTaskContext(options: BuildTaskContextOptions): Promis
     requestedTokens,
     ranked.omitted,
   );
-  return finalizeBudget(budgeted, requestedTokens, startedAt);
+  const finalResult = finalizeBudget(budgeted, requestedTokens, startedAt);
+  // Best-effort persistence for caches that have a backing store; never throws.
+  await cache?.flush();
+  return finalResult;
 }
 
 export interface BaselineSelection {
@@ -480,6 +562,11 @@ export interface ReviewChangesOptions {
   budgetTokens?: TokenBudget | undefined;
   config?: string | undefined;
   analyze?: AnalyzeFileOptions | undefined;
+  cache?: StructuralCache | undefined;
+  expectDigest?: string | undefined;
+  focusPaths?: readonly string[] | undefined;
+  focusSymbols?: readonly string[] | undefined;
+  strictBudget?: boolean | undefined;
 }
 
 /** Review mode: what changed since the baseline, ranked against the task. */
@@ -492,6 +579,11 @@ export async function reviewChanges(options: ReviewChangesOptions): Promise<Task
     budgetTokens: options.budgetTokens,
     config: options.config,
     analyze: options.analyze,
+    cache: options.cache,
+    expectDigest: options.expectDigest,
+    focusPaths: options.focusPaths,
+    focusSymbols: options.focusSymbols,
+    strictBudget: options.strictBudget,
     extraWarnings: selection.auto
       ? [`${BASELINE_AUTO_SELECTED_PREFIX}${describeBaselineSelection(selection)}`]
       : [],
