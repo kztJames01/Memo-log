@@ -63,6 +63,18 @@ import {
   type BaselineSelection,
 } from "./context/index.js";
 import {
+  MemoryStructuralCache,
+  DiskStructuralCache,
+  analyzeFileStructureCached,
+  structuralCacheKeyFor,
+  STRUCTURAL_CACHE_FILE,
+  STRUCTURAL_CACHE_SCHEMA_VERSION,
+  type StructuralCache,
+  type StructuralCacheStats,
+  type DiskStructuralCacheOptions,
+  type MemoryStructuralCacheOptions,
+} from "./structuralCache.js";
+import {
   reviewWorkspaceChanges,
   compareSnapshots,
   type ChangeReviewResult,
@@ -137,9 +149,19 @@ export {
   MAX_CONTEXT_TOKEN_BUDGET,
   reviewWorkspaceChanges,
   compareSnapshots,
+  MemoryStructuralCache,
+  DiskStructuralCache,
+  analyzeFileStructureCached,
+  structuralCacheKeyFor,
+  STRUCTURAL_CACHE_FILE,
+  STRUCTURAL_CACHE_SCHEMA_VERSION,
 };
 
 export type {
+  StructuralCache,
+  StructuralCacheStats,
+  DiskStructuralCacheOptions,
+  MemoryStructuralCacheOptions,
   TokenBudget,
   BuildTaskContextOptions,
   ReviewChangesOptions,

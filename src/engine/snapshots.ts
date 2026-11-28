@@ -1,7 +1,6 @@
 // Read-only snapshot loaders: the baseline (from its immutable blobs) and the live
 // workspace, both analyzed with the same structural parsers.
 import {
-  analyzeFileStructure,
   isStructurallySupported,
   type AnalyzeFileOptions,
   type StructuralFileAnalysis,
@@ -11,6 +10,7 @@ import { normalizeRelativePath, walkDirectory } from "../security/index.js";
 import { buildManifestSizeMap, safeReadFile } from "../security/safeRead.js";
 import { readBaselineBlob, type LoadedBaseline } from "./baseline.js";
 import { compareStrings } from "./context/util.js";
+import { analyzeFileStructureCached, type StructuralCache } from "./structuralCache.js";
 
 export interface SnapshotFile {
   path: string;
@@ -65,6 +65,7 @@ export async function loadCurrentSnapshot(
   rootDir: string,
   scope: WorkspaceScope,
   analyze: AnalyzeFileOptions = {},
+  cache?: StructuralCache,
 ): Promise<AnalyzedSnapshot> {
   const manifest = await walkDirectory({
     rootPath: rootDir,
@@ -108,7 +109,7 @@ export async function loadCurrentSnapshot(
       skipped.push({ path: relPath, reason: "BINARY" });
       continue;
     }
-    files.set(relPath, { path: relPath, content, analysis: analyzeFileStructure(relPath, content, analyze) });
+    files.set(relPath, { path: relPath, content, analysis: analyzeFileStructureCached(relPath, content, analyze, cache) });
   }
 
   skipped.sort((a, b) => compareStrings(a.path, b.path) || compareStrings(a.reason, b.reason));
@@ -122,6 +123,7 @@ export async function loadCurrentSnapshot(
 export async function loadBaselineSnapshot(
   loaded: LoadedBaseline,
   analyze: AnalyzeFileOptions = {},
+  cache?: StructuralCache,
 ): Promise<AnalyzedSnapshot> {
   const records = [...loaded.manifest.files].sort((a, b) => compareStrings(a.path, b.path));
   const files = new Map<string, SnapshotFile>();
@@ -136,7 +138,7 @@ export async function loadBaselineSnapshot(
     files.set(record.path, {
       path: record.path,
       content,
-      analysis: analyzeFileStructure(record.path, content, analyze),
+      analysis: analyzeFileStructureCached(record.path, content, analyze, cache),
     });
   }
   for (const item of loaded.manifest.skipped) {
