@@ -1,0 +1,150 @@
+{
+  "ts-auth-review-default": {
+    "sha256": "ce8489d8477ab25e64183bcb5a9087faa8298d152777de651eda8cdc35f4781b",
+    "serializedBytes": 17824,
+    "estimatedTokens": 5125,
+    "findings": 11,
+    "selected": 9,
+    "totalOmitted": 0,
+    "byReason": {},
+    "warnings": 0
+  },
+  "ts-auth-review-tight": {
+    "sha256": "2fed4dea1888522645bc09db6f2ef79c084db34b46299e1f5034f6c425196b56",
+    "serializedBytes": 5135,
+    "estimatedTokens": 1477,
+    "findings": 1,
+    "selected": 2,
+    "totalOmitted": 17,
+    "byReason": {
+      "BUDGET_FINDINGS": 10,
+      "BUDGET_CANDIDATES": 7
+    },
+    "warnings": 0
+  },
+  "ts-auth-review-tiny": {
+    "sha256": "1dfc6f40513b5ea6e2767a0ea2566d3b0375fed802432efaa81c24c3d742563b",
+    "serializedBytes": 1440,
+    "estimatedTokens": 414,
+    "findings": 0,
+    "selected": 0,
+    "totalOmitted": 20,
+    "byReason": {
+      "BUDGET_FINDINGS": 11,
+      "BUDGET_CANDIDATES": 9
+    },
+    "warnings": 0
+  },
+  "py-auth-review-default": {
+    "sha256": "ee84e8d008b6ceb8f602f0251596d84cb81c33d3d7e8914b279107da2aec22ef",
+    "serializedBytes": 21382,
+    "estimatedTokens": 6148,
+    "findings": 13,
+    "selected": 12,
+    "totalOmitted": 1,
+    "byReason": {
+      "OVERLAPPING_RANGE": 1
+    },
+    "warnings": 0
+  },
+  "py-auth-review-tight": {
+    "sha256": "cd40dbf41f5b6974ae0c67bac7210e2082b4f720ccf2f783233908faacc2a788",
+    "serializedBytes": 5607,
+    "estimatedTokens": 1613,
+    "findings": 1,
+    "selected": 2,
+    "totalOmitted": 23,
+    "byReason": {
+      "OVERLAPPING_RANGE": 1,
+      "BUDGET_FINDINGS": 12,
+      "BUDGET_CANDIDATES": 10
+    },
+    "warnings": 0
+  },
+  "py-auth-review-no-match": {
+    "sha256": "2769b27b7afa67b54eca4aeabb21e514b9e813c60d646e0c128b707b979dc94f",
+    "serializedBytes": 15979,
+    "estimatedTokens": 4594,
+    "findings": 13,
+    "selected": 4,
+    "totalOmitted": 4,
+    "byReason": {
+      "FALLBACK_CAP": 3,
+      "OVERLAPPING_RANGE": 1
+    },
+    "warnings": 1
+  },
+  "many-functions-prepare-1500": {
+    "sha256": "a1239bbe0b8e5da53cf4306fe722e4666c050572b1e4c3579cd3cf9f1f36d08d",
+    "serializedBytes": 4803,
+    "estimatedTokens": 1381,
+    "findings": 0,
+    "selected": 6,
+    "totalOmitted": 34,
+    "byReason": {
+      "BUDGET_CANDIDATES": 34
+    },
+    "warnings": 0
+  },
+  "many-functions-prepare-3000": {
+    "sha256": "babd7439259d9cd4fae4be1b03c7d1a3dc197d64dfc9e01f3de65e7fbd1cb09d",
+    "serializedBytes": 10345,
+    "estimatedTokens": 2975,
+    "findings": 0,
+    "selected": 15,
+    "totalOmitted": 25,
+    "byReason": {
+      "BUDGET_CANDIDATES": 25
+    },
+    "warnings": 0
+  },
+  "many-functions-prepare-max": {
+    "sha256": "7bb3835740addf7f7a6fcf1a695b1cef8593eac558dea8503d54985ffd40ab11",
+    "serializedBytes": 25795,
+    "estimatedTokens": 7417,
+    "findings": 0,
+    "selected": 40,
+    "totalOmitted": 0,
+    "byReason": {},
+    "warnings": 0
+  },
+  "many-functions-prepare-too-small": {
+    "sha256": "ca4da5db394a7f88cae5e5c69a667997f92b38609156a67d6b9bdcda90e46977",
+    "serializedBytes": 1250,
+    "estimatedTokens": 360,
+    "findings": 0,
+    "selected": 0,
+    "totalOmitted": 5,
+    "byReason": {
+      "BUDGET_CANDIDATES": 5
+    },
+    "warnings": 1
+  },
+  "huge-review-120-max": {
+    "sha256": "91fb94a7997b81b1743e8fe6c084f7938654236223e3880cb1cccf6cc440d89e",
+    "serializedBytes": 260167,
+    "estimatedTokens": 74799,
+    "findings": 37,
+    "selected": 50,
+    "totalOmitted": 153,
+    "byReason": {
+      "CANDIDATE_CAP": 70,
+      "BUDGET_FINDINGS": 83
+    },
+    "warnings": 0
+  },
+  "huge-review-120-20000": {
+    "sha256": "a1d98f6556f03240637082f26233829172d75c7816a12115de961435d64b50d1",
+    "serializedBytes": 67989,
+    "estimatedTokens": 19547,
+    "findings": 6,
+    "selected": 19,
+    "totalOmitted": 215,
+    "byReason": {
+      "CANDIDATE_CAP": 70,
+      "BUDGET_FINDINGS": 114,
+      "BUDGET_CANDIDATES": 31
+    },
+    "warnings": 0
+  }
+}
