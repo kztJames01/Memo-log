@@ -1,0 +1,934 @@
+{
+  "schemaVersion": 1,
+  "examples": [
+    {
+      "required": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession",
+          "in": "selected"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession",
+          "in": "findings"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "src/auth/session.spec.ts",
+          "symbol": "verifyRefreshSessionFlow"
+        },
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "handleTokenRefreshRoute"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "buildSessionPayload"
+        },
+        {
+          "path": "src/auth/validator.ts",
+          "symbol": "hashRefreshToken"
+        }
+      ],
+      "forbiddenSelected": [
+        {
+          "path": "src/legacy/deprecated.ts"
+        }
+      ],
+      "forbiddenFindings": [],
+      "expect": {
+        "rankedFirst": {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession"
+        },
+        "findingKinds": [
+          {
+            "path": "src/auth/session.ts",
+            "symbol": "refreshSession",
+            "kind": "signature_changed"
+          }
+        ]
+      },
+      "notes": "refreshSession gained a parameter (signature change). revokeSession, aliasedSessionBuilder and formatSessionAudit are selected only because the task word 'session' occurs in their names; they are counted as irrelevant selections, not acceptable ones.",
+      "id": "ts-01-exact-symbol",
+      "language": "ts",
+      "category": "exact_symbol",
+      "mode": "review",
+      "project": "day1-review/ts-auth",
+      "setup": "baseline_then_after",
+      "task": "Review changes to refreshSession"
+    },
+    {
+      "required": [
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "handleTokenRefreshRoute",
+          "in": "selected"
+        },
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "aliasedSessionBuilder",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "buildSessionPayload"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "rankedFirst": {
+          "path": "src/routes/login.ts",
+          "symbol": "handleTokenRefreshRoute"
+        }
+      },
+      "notes": "Path request. The path words 'src' and 'ts' also occur in every other path, so unrelated symbols are selected with PATH_MATCH; that lexical noise is a known limit and shows up as irrelevant selections.",
+      "id": "ts-02-path-request",
+      "language": "ts",
+      "category": "path_request",
+      "mode": "prepare",
+      "project": "day1-review/ts-auth",
+      "setup": "after_only",
+      "task": "what does src/routes/login.ts do"
+    },
+    {
+      "required": [],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession"
+        },
+        {
+          "path": "src/auth/validator.ts",
+          "symbol": "validateToken"
+        },
+        {
+          "path": "src/auth/validator.ts",
+          "symbol": "hashRefreshToken"
+        }
+      ],
+      "forbiddenFindings": [],
+      "expect": {
+        "noMatch": true
+      },
+      "notes": "'renew' is a human synonym of 'refresh' and 'credential' of 'token'. There is no lexical match, so nothing may be claimed; the correct output is noMatch with an empty selection.",
+      "id": "ts-03-synonym-not-claimed",
+      "language": "ts",
+      "category": "synonym_no_claim",
+      "mode": "prepare",
+      "project": "day1-review/ts-auth",
+      "setup": "after_only",
+      "task": "renew credential"
+    },
+    {
+      "required": [],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "noMatch": true
+      },
+      "notes": "Unrelated task in review mode. Only labeled FALLBACK candidates (score 1, not task-relevant) are allowed; any relevance reason is a fabricated claim.",
+      "id": "ts-04-no-match-query",
+      "language": "ts",
+      "category": "no_match",
+      "mode": "review",
+      "project": "day1-review/ts-auth",
+      "setup": "baseline_then_after",
+      "task": "Fix stripe webhook invoice PDF rendering"
+    },
+    {
+      "required": [
+        {
+          "path": "src/auth/validate.ts",
+          "symbol": "validateTokenExpiry",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "src/auth/validate.ts",
+          "symbol": "validateToken"
+        },
+        {
+          "path": "src/auth/validate.ts",
+          "symbol": "validateTokenSync"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "rankedFirst": {
+          "path": "src/auth/validate.ts",
+          "symbol": "validateTokenExpiry"
+        },
+        "rankedAbove": [
+          {
+            "higher": {
+              "path": "src/auth/validate.ts",
+              "symbol": "validateTokenExpiry"
+            },
+            "lower": {
+              "path": "src/auth/validate.ts",
+              "symbol": "validateToken"
+            }
+          },
+          {
+            "higher": {
+              "path": "src/auth/validate.ts",
+              "symbol": "validateTokenExpiry"
+            },
+            "lower": {
+              "path": "src/auth/validate.ts",
+              "symbol": "validateTokenSync"
+            }
+          },
+          {
+            "higher": {
+              "path": "src/auth/validate.ts",
+              "symbol": "validateTokenExpiry"
+            },
+            "lower": {
+              "path": "src/auth/validate.ts",
+              "symbol": "invalidateTokenCache"
+            }
+          }
+        ]
+      },
+      "notes": "Four near-identical names. The exact symbol must outrank its prefixes and the lookalike invalidateTokenCache. invalidateTokenCache and formatTokenLabel are selected through the shared word 'token' and counted as irrelevant.",
+      "id": "ts-05-similar-names",
+      "language": "ts",
+      "category": "similar_symbol_names",
+      "mode": "prepare",
+      "project": "eval-set/projects/ts-similar",
+      "setup": "after_only",
+      "task": "validateTokenExpiry"
+    },
+    {
+      "required": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession",
+          "in": "selected"
+        },
+        {
+          "path": "src/auth/session.spec.ts",
+          "symbol": "verifyRefreshSessionFlow",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "handleTokenRefreshRoute"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "buildSessionPayload"
+        },
+        {
+          "path": "src/auth/validator.ts",
+          "symbol": "hashRefreshToken"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "relatedTests": [
+          "src/auth/session.spec.ts"
+        ],
+        "findingKinds": [
+          {
+            "path": "src/auth/session.spec.ts",
+            "symbol": "verifyRefreshSessionFlow",
+            "kind": "calls_changed"
+          }
+        ]
+      },
+      "notes": "The spec imports refreshSession directly, so it must be selected as a RELATED_TEST (direct import).",
+      "id": "ts-06-cross-file-test",
+      "language": "ts",
+      "category": "cross_file_test",
+      "mode": "review",
+      "project": "day1-review/ts-auth",
+      "setup": "baseline_then_after",
+      "task": "Check refreshSession tests"
+    },
+    {
+      "required": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "buildSessionPayload",
+          "in": "selected"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "buildSessionPayload",
+          "in": "findings"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "aliasedSessionBuilder"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession"
+        },
+        {
+          "path": "src/auth/session.spec.ts",
+          "symbol": "verifyRefreshSessionFlow"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "aliasedSessionBuilder",
+          "kinds": [
+            "calls_changed",
+            "body_changed",
+            "signature_changed"
+          ]
+        }
+      ],
+      "expect": {
+        "unresolvedImports": [
+          {
+            "path": "src/routes/login.ts",
+            "specifier": "../auth/session.js"
+          }
+        ],
+        "findingKinds": [
+          {
+            "path": "src/auth/session.ts",
+            "symbol": "buildSessionPayload",
+            "kind": "body_changed"
+          }
+        ]
+      },
+      "notes": "routes/login.ts reaches buildSessionPayload only through a namespace alias (sessionNs.buildSessionPayload). That usage is not traced, so it must be disclosed in coverage.unresolvedImports and must not be turned into a call claim.",
+      "id": "ts-07-unresolved-aliased-import",
+      "language": "ts",
+      "category": "unresolved_alias_import",
+      "mode": "review",
+      "project": "day1-review/ts-auth",
+      "setup": "baseline_then_after",
+      "task": "Review changes to buildSessionPayload"
+    },
+    {
+      "required": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "refreshSession",
+          "in": "selected"
+        },
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "buildSessionPayload",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [
+        {
+          "path": "src/auth/session.ts",
+          "symbol": "revokeSession",
+          "reason": "Lower-ranked than the three candidates that fill the 1500-token budget; accounted for in omissions.byReason.BUDGET_CANDIDATES.",
+          "in": "selected"
+        },
+        {
+          "path": "src/routes/login.ts",
+          "symbol": "handleTokenRefreshRoute",
+          "reason": "Lower-ranked than the three candidates that fill the 1500-token budget; accounted for in omissions.byReason.BUDGET_CANDIDATES.",
+          "in": "selected"
+        }
+      ],
+      "acceptable": [
+        {
+          "path": "src/auth/session.spec.ts",
+          "symbol": "verifyRefreshSessionFlow"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "budgetOmissionsAtLeast": 4
+      },
+      "notes": "Tight budget. The contract promises the highest-ranked evidence and an honest omission count, not completeness.",
+      "id": "ts-08-budget-omission",
+      "language": "ts",
+      "category": "budget_omission",
+      "mode": "review",
+      "project": "day1-review/ts-auth",
+      "setup": "baseline_then_after",
+      "task": "session",
+      "budgetTokens": 1500
+    },
+    {
+      "required": [
+        {
+          "path": "src/pricing.ts",
+          "symbol": "computeTotal",
+          "in": "selected"
+        },
+        {
+          "path": "src/pricing.ts",
+          "symbol": "applyDiscount",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [
+        {
+          "path": "src/pricing.ts",
+          "kinds": [
+            "body_changed",
+            "calls_changed",
+            "signature_changed",
+            "symbol_added",
+            "symbol_removed"
+          ]
+        }
+      ],
+      "expect": {
+        "findingKinds": [
+          {
+            "path": "src/pricing.ts",
+            "symbol": "computeTotal",
+            "kind": "no_behavioral_claim"
+          },
+          {
+            "path": "src/pricing.ts",
+            "symbol": "applyDiscount",
+            "kind": "no_behavioral_claim"
+          }
+        ]
+      },
+      "notes": "Only comments and blank lines changed. No behavioral change may be claimed for either function.",
+      "id": "ts-09-comment-only-change",
+      "language": "ts",
+      "category": "comment_only_change",
+      "mode": "review",
+      "project": "eval-set/projects/ts-comment-only",
+      "setup": "baseline_then_after",
+      "task": "Review changes to computeTotal and applyDiscount"
+    },
+    {
+      "required": [],
+      "expectedMiss": [
+        {
+          "path": "src/broken/syntaxError.ts",
+          "symbol": "brokenHelper",
+          "reason": "The file does not parse; no symbol-level evidence is promised, only the coverage disclosure.",
+          "in": "either"
+        }
+      ],
+      "acceptable": [],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "noMatch": true,
+        "unparsedFiles": [
+          "src/broken/syntaxError.ts"
+        ]
+      },
+      "notes": "brokenHelper lives in a file with a syntax error. The system must disclose it in coverage.unparsedFiles and must not invent symbols from it.",
+      "id": "ts-10-parse-error",
+      "language": "ts",
+      "category": "parse_error",
+      "mode": "review",
+      "project": "day1-review/ts-auth",
+      "setup": "baseline_then_after",
+      "task": "Review brokenHelper"
+    },
+    {
+      "required": [
+        {
+          "path": "pkg/rotation.py",
+          "symbol": "rotate_session_keys",
+          "in": "selected"
+        },
+        {
+          "path": "pkg/rotation.py",
+          "symbol": "rotate_session_keys",
+          "in": "findings"
+        },
+        {
+          "path": "pkg/ledger.py",
+          "symbol": "post_entry",
+          "in": "findings"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [
+        {
+          "path": "NOTES.txt"
+        }
+      ],
+      "forbiddenFindings": [
+        {
+          "path": "NOTES.txt"
+        },
+        {
+          "path": "pkg/util.py"
+        }
+      ],
+      "expect": {
+        "rankedFirst": {
+          "path": "pkg/rotation.py",
+          "symbol": "rotate_session_keys"
+        },
+        "findingKinds": [
+          {
+            "path": "pkg/rotation.py",
+            "symbol": "rotate_session_keys",
+            "kind": "symbol_added"
+          },
+          {
+            "path": "pkg/rotation.py",
+            "kind": "file_added"
+          },
+          {
+            "path": "pkg/ledger.py",
+            "symbol": "post_entry",
+            "kind": "signature_changed"
+          }
+        ]
+      },
+      "notes": "Not a Git repository. pkg/rotation.py is a new untracked file and pkg/ledger.py is a dirty tracked-style edit (new parameter). NOTES.txt (untracked, non-code) and the untouched pkg/util.py must produce no claims.",
+      "id": "py-01-untracked-exact-symbol",
+      "language": "py",
+      "category": "exact_symbol_untracked_nongit",
+      "mode": "review",
+      "project": "eval-set/projects/py-untracked",
+      "setup": "baseline_then_after",
+      "nonGit": true,
+      "task": "Review rotate_session_keys"
+    },
+    {
+      "required": [
+        {
+          "path": "routes/login.py",
+          "symbol": "handle_token_refresh_route",
+          "in": "selected"
+        },
+        {
+          "path": "routes/login.py",
+          "symbol": "aliased_builder",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "auth/session.py",
+          "symbol": "refresh_session"
+        },
+        {
+          "path": "auth/session.py",
+          "symbol": "build_session_payload"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "rankedFirst": {
+          "path": "routes/login.py",
+          "symbol": "handle_token_refresh_route"
+        }
+      },
+      "notes": "Path request. Shared path words ('py') select other files lexically; those count as irrelevant selections.",
+      "id": "py-02-path-request",
+      "language": "py",
+      "category": "path_request",
+      "mode": "prepare",
+      "project": "day1-review/py-auth",
+      "setup": "after_only",
+      "task": "what does routes/login.py do"
+    },
+    {
+      "required": [],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [
+        {
+          "path": "auth/session.py",
+          "symbol": "refresh_session"
+        },
+        {
+          "path": "auth/validator.py",
+          "symbol": "validate_token"
+        },
+        {
+          "path": "auth/validator.py",
+          "symbol": "hash_refresh_token"
+        }
+      ],
+      "forbiddenFindings": [],
+      "expect": {
+        "noMatch": true
+      },
+      "notes": "Synonyms of refresh/token must not be claimed as matches.",
+      "id": "py-03-synonym-not-claimed",
+      "language": "py",
+      "category": "synonym_no_claim",
+      "mode": "prepare",
+      "project": "day1-review/py-auth",
+      "setup": "after_only",
+      "task": "renew credential"
+    },
+    {
+      "required": [],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "noMatch": true
+      },
+      "notes": "Unrelated task in review mode: FALLBACK candidates only, no fabricated relevance.",
+      "id": "py-04-no-match-query",
+      "language": "py",
+      "category": "no_match",
+      "mode": "review",
+      "project": "day1-review/py-auth",
+      "setup": "baseline_then_after",
+      "task": "Optimize Kubernetes helm chart autoscaling rules"
+    },
+    {
+      "required": [
+        {
+          "path": "pkg/validate.py",
+          "symbol": "validate_token_expiry",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "pkg/validate.py",
+          "symbol": "validate_token"
+        },
+        {
+          "path": "pkg/validate.py",
+          "symbol": "validate_token_sync"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "rankedFirst": {
+          "path": "pkg/validate.py",
+          "symbol": "validate_token_expiry"
+        },
+        "rankedAbove": [
+          {
+            "higher": {
+              "path": "pkg/validate.py",
+              "symbol": "validate_token_expiry"
+            },
+            "lower": {
+              "path": "pkg/validate.py",
+              "symbol": "validate_token"
+            }
+          },
+          {
+            "higher": {
+              "path": "pkg/validate.py",
+              "symbol": "validate_token_expiry"
+            },
+            "lower": {
+              "path": "pkg/validate.py",
+              "symbol": "validate_token_sync"
+            }
+          },
+          {
+            "higher": {
+              "path": "pkg/validate.py",
+              "symbol": "validate_token_expiry"
+            },
+            "lower": {
+              "path": "pkg/validate.py",
+              "symbol": "invalidate_token_cache"
+            }
+          }
+        ]
+      },
+      "notes": "Near-identical names; the exact symbol must outrank the lookalikes.",
+      "id": "py-05-similar-names",
+      "language": "py",
+      "category": "similar_symbol_names",
+      "mode": "prepare",
+      "project": "eval-set/projects/py-similar",
+      "setup": "after_only",
+      "task": "validate_token_expiry"
+    },
+    {
+      "required": [
+        {
+          "path": "auth/session.py",
+          "symbol": "refresh_session",
+          "in": "selected"
+        },
+        {
+          "path": "tests/test_session.py",
+          "symbol": "test_refresh_session_flow",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "routes/login.py",
+          "symbol": "handle_token_refresh_route"
+        },
+        {
+          "path": "auth/session.py",
+          "symbol": "build_session_payload"
+        },
+        {
+          "path": "auth/validator.py",
+          "symbol": "hash_refresh_token"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "relatedTests": [
+          "tests/test_session.py"
+        ],
+        "findingKinds": [
+          {
+            "path": "tests/test_session.py",
+            "symbol": "test_refresh_session_flow",
+            "kind": "calls_changed"
+          }
+        ]
+      },
+      "notes": "tests/test_session.py imports refresh_session directly and must be a RELATED_TEST.",
+      "id": "py-06-cross-file-test",
+      "language": "py",
+      "category": "cross_file_test",
+      "mode": "review",
+      "project": "day1-review/py-auth",
+      "setup": "baseline_then_after",
+      "task": "Check refresh_session tests"
+    },
+    {
+      "required": [
+        {
+          "path": "auth/session.py",
+          "symbol": "build_session_payload",
+          "in": "selected"
+        },
+        {
+          "path": "auth/session.py",
+          "symbol": "build_session_payload",
+          "in": "findings"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [
+        {
+          "path": "routes/login.py",
+          "symbol": "aliased_builder"
+        },
+        {
+          "path": "auth/session.py",
+          "symbol": "refresh_session"
+        },
+        {
+          "path": "tests/test_session.py",
+          "symbol": "test_refresh_session_flow"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [
+        {
+          "path": "routes/login.py",
+          "symbol": "aliased_builder",
+          "kinds": [
+            "calls_changed",
+            "body_changed",
+            "signature_changed"
+          ]
+        }
+      ],
+      "expect": {
+        "unresolvedImports": [
+          {
+            "path": "routes/login.py",
+            "specifier": "..auth"
+          }
+        ],
+        "findingKinds": [
+          {
+            "path": "auth/session.py",
+            "symbol": "build_session_payload",
+            "kind": "body_changed"
+          }
+        ]
+      },
+      "notes": "routes/login.py reaches build_session_payload through `session as session_mod`; that alias usage is not traced and must be disclosed, not claimed.",
+      "id": "py-07-unresolved-aliased-import",
+      "language": "py",
+      "category": "unresolved_alias_import",
+      "mode": "review",
+      "project": "day1-review/py-auth",
+      "setup": "baseline_then_after",
+      "task": "Review changes to build_session_payload"
+    },
+    {
+      "required": [
+        {
+          "path": "auth/session.py",
+          "symbol": "refresh_session",
+          "in": "selected"
+        },
+        {
+          "path": "auth/session.py",
+          "symbol": "build_session_payload",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [
+        {
+          "path": "auth/session.py",
+          "symbol": "revoke_session",
+          "reason": "Lower-ranked than the four candidates that fill the 1800-token budget; accounted for in omissions.byReason.BUDGET_CANDIDATES.",
+          "in": "selected"
+        },
+        {
+          "path": "routes/login.py",
+          "symbol": "handle_token_refresh_route",
+          "reason": "Lower-ranked than the four candidates that fill the 1800-token budget; accounted for in omissions.byReason.BUDGET_CANDIDATES.",
+          "in": "selected"
+        }
+      ],
+      "acceptable": [
+        {
+          "path": "tests/test_session.py",
+          "symbol": "test_refresh_session_flow"
+        },
+        {
+          "path": "auth/session.py",
+          "symbol": "SessionStore.rotate"
+        }
+      ],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "budgetOmissionsAtLeast": 6
+      },
+      "notes": "Tight budget: highest-ranked evidence kept, remainder counted in omissions.",
+      "id": "py-08-budget-omission",
+      "language": "py",
+      "category": "budget_omission",
+      "mode": "review",
+      "project": "day1-review/py-auth",
+      "setup": "baseline_then_after",
+      "task": "session",
+      "budgetTokens": 1800
+    },
+    {
+      "required": [
+        {
+          "path": "pkg/pricing.py",
+          "symbol": "compute_total",
+          "in": "selected"
+        },
+        {
+          "path": "pkg/pricing.py",
+          "symbol": "apply_discount",
+          "in": "selected"
+        }
+      ],
+      "expectedMiss": [],
+      "acceptable": [],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [
+        {
+          "path": "pkg/pricing.py",
+          "kinds": [
+            "body_changed",
+            "calls_changed",
+            "signature_changed",
+            "symbol_added",
+            "symbol_removed"
+          ]
+        }
+      ],
+      "expect": {
+        "findingKinds": [
+          {
+            "path": "pkg/pricing.py",
+            "symbol": "compute_total",
+            "kind": "no_behavioral_claim"
+          },
+          {
+            "path": "pkg/pricing.py",
+            "symbol": "apply_discount",
+            "kind": "no_behavioral_claim"
+          }
+        ]
+      },
+      "notes": "Only comments and blank lines changed; no behavioral change may be claimed.",
+      "id": "py-09-comment-only-change",
+      "language": "py",
+      "category": "comment_only_change",
+      "mode": "review",
+      "project": "eval-set/projects/py-comment-only",
+      "setup": "baseline_then_after",
+      "task": "Review changes to compute_total and apply_discount"
+    },
+    {
+      "required": [],
+      "expectedMiss": [
+        {
+          "path": "broken/syntax_error.py",
+          "symbol": "broken_python_helper",
+          "reason": "The file does not parse; no symbol-level evidence is promised, only the coverage disclosure.",
+          "in": "either"
+        }
+      ],
+      "acceptable": [],
+      "forbiddenSelected": [],
+      "forbiddenFindings": [],
+      "expect": {
+        "noMatch": true,
+        "unparsedFiles": [
+          "broken/syntax_error.py"
+        ]
+      },
+      "notes": "broken_python_helper lives in a file with a syntax error; it must be disclosed in coverage.unparsedFiles and not invented.",
+      "id": "py-10-parse-error",
+      "language": "py",
+      "category": "parse_error",
+      "mode": "review",
+      "project": "day1-review/py-auth",
+      "setup": "baseline_then_after",
+      "task": "Review broken_python_helper"
+    }
+  ]
+}
