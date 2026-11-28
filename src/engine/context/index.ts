@@ -170,9 +170,38 @@ function evidenceKey(evidence: EvidenceRef): string {
   return `${evidence.snapshot}\u0000${evidence.path}\u0000${evidence.range.startLine}\u0000${evidence.range.endLine}`;
 }
 
-function measure(result: TaskContextResultV1): { chars: number; bytes: number } {
-  const json = JSON.stringify({ ...result, meta: NORMALIZED_META });
+interface Size {
+  chars: number;
+  bytes: number;
+}
+
+function sizeOfJson(value: unknown): Size {
+  const json = JSON.stringify(value);
   return { chars: json.length, bytes: Buffer.byteLength(json, "utf8") };
+}
+
+/** Canonical serialization of a whole result (meta normalized); one full pass over the result. */
+function measure(result: TaskContextResultV1): Size {
+  return sizeOfJson({ ...result, meta: NORMALIZED_META });
+}
+
+/** @internal Exact canonical size of a result; exported so tests can check the incremental accounting. */
+export function measureCanonical(result: TaskContextResultV1): { chars: number; bytes: number } {
+  return measure(result);
+}
+
+/** @internal What the budget sizer tracked incrementally, and the exact result those numbers describe. */
+export interface BudgetAudit {
+  trackedChars: number;
+  trackedBytes: number;
+  sized: TaskContextResultV1;
+}
+
+let budgetAuditHook: ((audit: BudgetAudit) => void) | undefined;
+
+/** @internal Test-only observer of the budget sizer; pass `undefined` to remove it. Has no effect on results. */
+export function setBudgetAuditHook(hook: ((audit: BudgetAudit) => void) | undefined): void {
+  budgetAuditHook = hook;
 }
 
 function budgetMetadata(
@@ -200,10 +229,26 @@ function withBudget(
   return { ...base, budget: budgetMetadata(requestedTokens, estimatedTokens, serializedBytes) };
 }
 
+function budgetTooSmall(detail: string): CliError {
+  return new CliError(`BUDGET_TOO_SMALL: ${detail}`, ExitCode.ConfigError);
+}
+
+function hardLimitError(bytes: number): CliError {
+  return budgetTooSmall(
+    `The mandatory metadata alone needs ${bytes} bytes, which does not fit the hard limit of ${DEFAULT_CONTEXT_HARD_BYTE_LIMIT} bytes. ` +
+      "Reduce the configured exclusions or analyze a smaller scope.",
+  );
+}
+
 /**
  * Fits findings and candidates into the budget. Mandatory metadata (identity, coverage,
  * warnings, omissions) is always kept; lower-ranked findings and candidates are omitted
  * whole, never cut mid-record, so the JSON stays valid.
+ *
+ * Sizing is incremental: the skeleton is serialized once, then each finding or candidate is
+ * serialized on its own and its length added (plus one comma when it is not the first element
+ * of its array). That is exactly the length it contributes to the whole result, so the
+ * decisions are identical to re-serializing everything, at O(N) instead of O(N^2).
  */
 function applyBudget(
   skeleton: TaskContextResultV1,
@@ -211,16 +256,11 @@ function applyBudget(
   candidates: readonly SelectedContextCandidate[],
   requestedTokens: number,
   preOmitted: Record<string, number>,
+  strictBudget: boolean,
 ): TaskContextResultV1 {
-  const fits = (candidate: TaskContextResultV1): boolean => {
-    const sized = measure(
-      withBudget(candidate, requestedTokens, WIDE_PLACEHOLDER, WIDE_PLACEHOLDER),
-    );
-    return (
-      estimateTokens(sized.chars) <= requestedTokens &&
-      sized.bytes <= DEFAULT_CONTEXT_HARD_BYTE_LIMIT - HARD_LIMIT_SLACK_BYTES
-    );
-  };
+  const hardFitBytes = DEFAULT_CONTEXT_HARD_BYTE_LIMIT - HARD_LIMIT_SLACK_BYTES;
+  const fits = (chars: number, bytes: number): boolean =>
+    estimateTokens(chars) <= requestedTokens && bytes <= hardFitBytes;
 
   const build = (
     keptFindings: ChangeFindingRecord[],
@@ -243,8 +283,18 @@ function applyBudget(
   const keptFindings: ChangeFindingRecord[] = [];
   const keptCandidates: SelectedContextCandidate[] = [];
 
-  let current = build(keptFindings, keptCandidates, omissions, warnings);
-  if (!fits(current)) {
+  const base = measure(
+    withBudget(build([], [], omissions, warnings), requestedTokens, WIDE_PLACEHOLDER, WIDE_PLACEHOLDER),
+  );
+  if (base.bytes > hardFitBytes) {
+    throw hardLimitError(base.bytes);
+  }
+  if (estimateTokens(base.chars) > requestedTokens) {
+    if (strictBudget) {
+      throw budgetTooSmall(
+        `The mandatory metadata alone needs about ${estimateTokens(base.chars)} estimated tokens but only ${requestedTokens} were requested (strictBudget). Increase the budget.`,
+      );
+    }
     warnings = [
       ...warnings,
       "BUDGET_TOO_SMALL: The mandatory metadata alone exceeds the requested budget; no findings or code were included. Increase --budget.",
@@ -258,9 +308,23 @@ function applyBudget(
     return build([], [], omissions, warnings);
   }
 
-  const baseChars = measure(withBudget(current, requestedTokens, WIDE_PLACEHOLDER, WIDE_PLACEHOLDER)).chars;
+  let chars = base.chars;
+  let bytes = base.bytes;
+  const omissionsAtSizing = { ...omissions };
   const capChars = Math.floor((requestedTokens * 4) / (1 + TOKEN_MARGIN_RATIO));
-  const findingsLimitChars = baseChars + Math.floor(Math.max(0, capChars - baseChars) * FINDINGS_BUDGET_SHARE);
+  const findingsLimitChars = chars + Math.floor(Math.max(0, capChars - chars) * FINDINGS_BUDGET_SHARE);
+
+  const findingSizes = new Map<number, Size>();
+  const findingSize = (index: number, finding: ChangeFindingRecord): Size => {
+    let size = findingSizes.get(index);
+    if (size === undefined) {
+      size = sizeOfJson(finding);
+      findingSizes.set(index, size);
+    }
+    return size;
+  };
+  /** Adding to an array that already has elements also adds one comma. */
+  const comma = (count: number): number => (count > 0 ? 1 : 0);
 
   // Phase 1: the most task-relevant findings, up to half of the available room.
   let findingIndex = 0;
@@ -269,12 +333,15 @@ function applyBudget(
     if (finding === undefined) {
       break;
     }
-    const attempt = build([...keptFindings, finding], keptCandidates, omissions, warnings);
-    const attemptChars = measure(withBudget(attempt, requestedTokens, WIDE_PLACEHOLDER, WIDE_PLACEHOLDER)).chars;
-    if (!fits(attempt) || attemptChars > findingsLimitChars) {
+    const size = findingSize(findingIndex, finding);
+    const attemptChars = chars + size.chars + comma(keptFindings.length);
+    const attemptBytes = bytes + size.bytes + comma(keptFindings.length);
+    if (!fits(attemptChars, attemptBytes) || attemptChars > findingsLimitChars) {
       break;
     }
     keptFindings.push(finding);
+    chars = attemptChars;
+    bytes = attemptBytes;
   }
 
   // Phase 2: ranked candidates. An excerpt already shown in an included finding is not repeated.
@@ -302,11 +369,15 @@ function applyBudget(
         return evidence;
       }),
     };
-    const attempt = build(keptFindings, [...keptCandidates, compact], omissions, warnings);
-    if (!fits(attempt)) {
+    const size = sizeOfJson(compact);
+    const attemptChars = chars + size.chars + comma(keptCandidates.length);
+    const attemptBytes = bytes + size.bytes + comma(keptCandidates.length);
+    if (!fits(attemptChars, attemptBytes)) {
       break;
     }
     keptCandidates.push(compact);
+    chars = attemptChars;
+    bytes = attemptBytes;
   }
 
   // Phase 3: any remaining findings that still fit.
@@ -315,30 +386,49 @@ function applyBudget(
     if (finding === undefined) {
       break;
     }
-    const attempt = build([...keptFindings, finding], keptCandidates, omissions, warnings);
-    if (!fits(attempt)) {
+    const size = findingSize(findingIndex, finding);
+    const attemptChars = chars + size.chars + comma(keptFindings.length);
+    const attemptBytes = bytes + size.bytes + comma(keptFindings.length);
+    if (!fits(attemptChars, attemptBytes)) {
       break;
     }
     keptFindings.push(finding);
+    chars = attemptChars;
+    bytes = attemptBytes;
   }
 
+  if (budgetAuditHook !== undefined) {
+    budgetAuditHook({
+      trackedChars: chars,
+      trackedBytes: bytes,
+      sized: withBudget(
+        build(keptFindings, keptCandidates, omissionsAtSizing, warnings),
+        requestedTokens,
+        WIDE_PLACEHOLDER,
+        WIDE_PLACEHOLDER,
+      ),
+    });
+  }
   if (findingIndex < findings.length) {
     omissions.BUDGET_FINDINGS = findings.length - keptFindings.length;
   }
   if (candidateIndex < candidates.length) {
     omissions.BUDGET_CANDIDATES = candidates.length - keptCandidates.length;
   }
-  current = build(keptFindings, keptCandidates, omissions, warnings);
-  return current;
+  return build(keptFindings, keptCandidates, omissions, warnings);
 }
 
-function finalizeBudget(
-  result: TaskContextResultV1,
-  requestedTokens: number,
-  startedAt: number,
-): TaskContextResultV1 {
-  // serializedBytes and estimatedTokens describe the serialization that contains them, so
-  // iterate to a fixed point (digit widths rarely change after the first pass).
+interface SizedResult {
+  result: TaskContextResultV1;
+  estimatedTokens: number;
+  serializedBytes: number;
+}
+
+/**
+ * serializedBytes and estimatedTokens describe the serialization that contains them, so
+ * iterate to a fixed point (digit widths rarely change after the first pass).
+ */
+function sizeToFixedPoint(result: TaskContextResultV1, requestedTokens: number): SizedResult {
   let estimatedTokens = 0;
   let serializedBytes = 0;
   let candidate = withBudget(result, requestedTokens, estimatedTokens, serializedBytes);
@@ -352,8 +442,53 @@ function finalizeBudget(
     serializedBytes = sized.bytes;
     candidate = withBudget(result, requestedTokens, estimatedTokens, serializedBytes);
   }
+  return { result: candidate, estimatedTokens, serializedBytes };
+}
+
+/** Drops the lowest-ranked kept item (candidates first, then findings) and records it as omitted. */
+function dropTailItem(result: TaskContextResultV1): TaskContextResultV1 {
+  const byReason = { ...result.omissions.byReason };
+  let findings = result.findings;
+  let selected = result.selected;
+  if (selected.length > 0) {
+    selected = selected.slice(0, -1);
+    byReason.BUDGET_CANDIDATES = (byReason.BUDGET_CANDIDATES ?? 0) + 1;
+  } else {
+    findings = findings.slice(0, -1);
+    byReason.BUDGET_FINDINGS = (byReason.BUDGET_FINDINGS ?? 0) + 1;
+  }
+  const totalOmitted = Object.values(byReason).reduce((sum, value) => sum + value, 0);
+  return { ...result, findings, selected, omissions: { totalOmitted, byReason } };
+}
+
+/**
+ * Exact verification pass. The omission counters and the digits of the budget fields are only
+ * known after the fit loop, so they can push the real serialization a little past the limit the
+ * loop checked. If that happens, trim tail items and re-verify. Mandatory metadata that exceeds
+ * the hard byte limit on its own is an error, never an oversized result.
+ */
+function finalizeBudget(
+  budgeted: TaskContextResultV1,
+  requestedTokens: number,
+  startedAt: number,
+): TaskContextResultV1 {
+  let current = budgeted;
+  let sized = sizeToFixedPoint(current, requestedTokens);
+  for (;;) {
+    const itemCount = current.findings.length + current.selected.length;
+    const overHard = sized.serializedBytes > DEFAULT_CONTEXT_HARD_BYTE_LIMIT;
+    const overTokens = sized.estimatedTokens > requestedTokens;
+    if (!overHard && !(overTokens && itemCount > 0)) {
+      break;
+    }
+    if (itemCount === 0) {
+      throw hardLimitError(sized.serializedBytes);
+    }
+    current = dropTailItem(current);
+    sized = sizeToFixedPoint(current, requestedTokens);
+  }
   const finalResult: TaskContextResultV1 = {
-    ...candidate,
+    ...sized.result,
     meta: {
       generatedAt: new Date().toISOString(),
       elapsedMs: Math.max(0, Date.now() - startedAt),
@@ -509,6 +644,7 @@ export async function buildTaskContext(options: BuildTaskContextOptions): Promis
     ranked.candidates,
     requestedTokens,
     ranked.omitted,
+    options.strictBudget === true,
   );
   const finalResult = finalizeBudget(budgeted, requestedTokens, startedAt);
   // Best-effort persistence for caches that have a backing store; never throws.
