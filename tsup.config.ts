@@ -1,7 +1,8 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  // dist/index.js is the CLI and library entry; dist/mcp.js is the `memo-log-mcp` bin (stdio MCP server).
+  entry: { index: "src/index.ts", mcp: "src/mcp/bin.ts" },
   clean: true,
   format: ["esm"],
   dts: true,
