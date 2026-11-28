@@ -6,7 +6,7 @@ export default [
     ignores: ["dist/**", "coverage/**", "Documents/**", "context/**", "frontend/**", "memory/**", "test/fixtures/**"]
   },
   {
-    files: ["src/**/*.ts", "test/**/*.ts", "*.config.ts"],
+    files: ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "*.config.ts"],
     languageOptions: {
       parser: tsParser,
       parserOptions: {
